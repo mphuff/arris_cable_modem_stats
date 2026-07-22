@@ -49,6 +49,11 @@ on (see `src/modems/__init__.py`):
 - `get_html(config, credential)` — fetch the status page, return raw html or `None`.
 - `parse(html)` — return the parser-contract dict below.
 
+Optionally, a modem may also expose `get_event_log_html(config, credential)` +
+`parse_event_log(html)` (the CM1000 does) to support the `poll_event_log` feature;
+the driver only calls them when both `poll_event_log` is set and the module defines
+`parse_event_log`.
+
 ## Runtime flow (`main()` in `src/arris_stats.py`)
 
 1. `get_config()` — merges defaults ← `config.ini` ← environment variables (ENV
@@ -64,6 +69,9 @@ on (see `src/modems/__init__.py`):
    - `modem.parse()` returns the stats.
    - `send_to_influx()` writes `downstream_statistics` and `upstream_statistics`
      points.
+   - If `poll_event_log` is set and the modem module exposes `parse_event_log` /
+     `get_event_log_html` (optional interface; only `cm1000` does), also scrape the
+     event log and write `docsis_events` points via `send_events_to_influx()`.
    - Sleep `sleep_interval` seconds.
 
 ### Parser contract

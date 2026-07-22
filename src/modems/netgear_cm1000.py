@@ -40,6 +40,7 @@ USES_LOGIN_TOKEN = True
 
 LOGIN_PAGE = 'GenieLogin.asp'
 LOGIN_ACTION = 'goform/GenieLogin'
+EVENT_LOG_PAGE = 'EventLog.asp'
 
 # The modem's HTTP server is slow and occasionally leaves the connection hanging.
 REQUEST_TIMEOUT = 15
@@ -247,3 +248,100 @@ def clean_number(value):
     for unit in ('dBmV', 'MHz', 'dB', 'Hz'):
         value = value.replace(unit, '')
     return value.strip()
+
+
+# --- Event log ------------------------------------------------------------------
+#
+# The EventLog.asp page carries its data ONLY inside the JavaScript
+# InitTagValue() function, as a pseudo-XML string:
+#
+#   <docsDevEventTable>
+#     <tr><docsDevEvIndex>1</docsDevEvIndex><docsDevEvFirstTime>2026-07-22, 03:32:16</docsDevEvFirstTime>
+#         <docsDevEvLastTime>...</docsDevEvLastTime><docsDevEvCounts>1</docsDevEvCounts>
+#         <docsDevEvLevel>Notice (6)</docsDevEvLevel><docsDevEvId>74010100</docsDevEvId>
+#         <docsDevEvText>CM-STATUS message sent. ...</docsDevEvText></tr>
+#     ...
+#   </docsDevEventTable>
+#
+# (The visible <table id="eventlog_table"> only has a header row; the JS injects the
+# data rows client-side, so a non-JS client must read the string.)
+
+EVENT_FIELDS = {
+    'index': 'docsDevEvIndex',
+    'first_time': 'docsDevEvFirstTime',
+    'last_time': 'docsDevEvLastTime',
+    'counts': 'docsDevEvCounts',
+    'level': 'docsDevEvLevel',
+    'event_id': 'docsDevEvId',
+    'text': 'docsDevEvText',
+}
+
+
+def get_event_log_html(config, credential):
+    """ Fetch EventLog.asp using the same authenticated session as the status page. """
+    base = base_url(config)
+    url = '%s/%s' % (base, EVENT_LOG_PAGE)
+    verify_ssl = config['modem_verify_ssl']
+
+    logging.info('Retreiving event log from %s', url)
+
+    if credential is None:
+        return _reject_stub(http_get(url, verify_ssl))
+
+    session = credential
+    try:
+        resp = session.get(url, headers={'Referer': base + '/'},
+                           verify=verify_ssl, timeout=REQUEST_TIMEOUT)
+    except Exception as exception:  # pylint: disable=broad-except
+        logging.error(exception)
+        logging.error('Error retreiving event log from %s', url)
+        return None
+
+    if resp.status_code != 200:
+        logging.error('Error retreiving event log from %s (status %s)', url, resp.status_code)
+        return None
+
+    return _reject_stub(resp.text)
+
+
+def parse_event_log(html):
+    """ Parse the Netgear event log into a list of event dicts, newest first:
+
+        {'index', 'first_time', 'last_time', 'counts', 'level', 'level_name',
+         'priority', 'event_id', 'text'}
+
+        `level` is the raw string (e.g. "Notice (6)"); `level_name` / `priority` are
+        the split-out parts ("Notice", "6").
+    """
+    logging.info('Parsing Netgear event log')
+
+    match = re.search(r"InitTagValue[\s\S]*?var\s+xmlFormat\s*=\s*'([^']*)'", html)
+    if not match:
+        logging.error('Could not find the event log xmlFormat string in EventLog.asp')
+        return []
+
+    events = []
+    for row in re.findall(r'<tr>(.*?)</tr>', match.group(1), re.DOTALL):
+        event = {key: _xml_tag(row, tag) for key, tag in EVENT_FIELDS.items()}
+        event['level_name'], event['priority'] = _split_level(event['level'])
+        events.append(event)
+
+    logging.debug('parsed %s event log entries', len(events))
+    if not events:
+        logging.error('Event log string found but no entries parsed in parse_event_log()')
+
+    return events
+
+
+def _xml_tag(row, tag):
+    """ Return the text inside <tag>...</tag> within a single event row, or ''. """
+    match = re.search('<%s>(.*?)</%s>' % (tag, tag), row, re.DOTALL)
+    return match.group(1).strip() if match else ''
+
+
+def _split_level(level):
+    """ "Notice (6)" -> ("Notice", "6"); falls back to (level, '') if it doesn't match. """
+    match = re.match(r'(.*?)\s*\((\d+)\)', level)
+    if match:
+        return match.group(1).strip(), match.group(2)
+    return level, ''

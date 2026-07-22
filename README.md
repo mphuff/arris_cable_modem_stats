@@ -36,6 +36,15 @@ The CM1000 writes to the same InfluxDB measurements (`downstream_statistics` / `
 >
 > Netgear firmware revisions vary in how `DocsisStatus.asp` is laid out.  If you get "Failed to get any downstream/upstream stats" errors, run with `--debug` to log the parsed channel lists, and open an issue with a copy of your modem's page source so the parser can be adjusted.
 
+### CM1000 Event Log (optional)
+
+The CM1000 also exposes a DOCSIS event log at `http://192.168.100.1/EventLog.asp` (T3 timeouts, re-registrations, CM-STATUS messages, etc.).  Set `poll_event_log = True` to have the script scrape it each interval and write the entries to a separate `docsis_events` InfluxDB measurement, which you can overlay as annotations in Grafana to correlate events with downstream power/SNR dips.
+
+- `poll_event_log = False`
+    - When `True` (and the modem supports it — currently `cm1000`), each poll also fetches the event log and writes `docsis_events` points (tags: `level`, `priority`, `event_id`; fields: `count`, `description`).
+
+Each event is timestamped with the modem's own "first seen" time, so re-polling overwrites the same point instead of duplicating.  Note the CM1000 reports times in its **local** clock — if that isn't UTC, the events will be offset from the channel-stats points; set the modem's time zone (or account for the offset in Grafana) if you need them to line up exactly.
+
 ## Run Locally
 
 - Install Python 3.8.x or later
@@ -79,6 +88,8 @@ Config settings can be provided by the config.ini file, or set as ENV variables.
 - modem_password = None
 - modem_model = sb8200
     - `sb8200` (Arris) and `cm1000` (Netgear CM1000 / CM1000v2) are supported
+- poll_event_log = False
+    - When `True`, also scrape the modem's DOCSIS event log into a `docsis_events` measurement (currently supported by `cm1000`).  See the CM1000 Event Log section below.
 - exit_on_auth_error = True
     - Any auth error will cause an exit, useful when running in a Docker container to get a new session
 - exit_on_html_error = True

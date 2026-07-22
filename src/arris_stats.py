@@ -97,6 +97,15 @@ def main():
         else:
             error_exit('Destination %s not supported!  Aborting.' % destination, sleep=False)
 
+        # Optionally also scrape the modem's event log (only modems that support it
+        # expose parse_event_log / get_event_log_html).  Failures here are logged and
+        # skipped so they never interrupt the main stats loop.
+        if config['poll_event_log'] and hasattr(modem, 'parse_event_log'):
+            event_html = modem.get_event_log_html(config, credential)
+            events = modem.parse_event_log(event_html) if event_html else []
+            if events and destination == 'influxdb':
+                send_events_to_influx(events, config)
+
 
 def get_args():
     """ Get argparser args """
@@ -124,6 +133,7 @@ def get_config(config_path=None):
         'modem_username': 'admin',
         'modem_password': None,
         'modem_model': 'sb8200',
+        'poll_event_log': False,
         'exit_on_auth_error': True,
         'exit_on_html_error': True,
         'clear_auth_token_on_html_error': True,
@@ -246,6 +256,71 @@ def send_to_influx(stats, config):
     logging.info('Successfully wrote data to InfluxDB')
     logging.debug('Influx series sent to db:')
     logging.debug(series)
+
+
+def send_events_to_influx(events, config):
+    """ Write modem event-log entries to the 'docsis_events' measurement.
+
+        Each event is timestamped with its own first-seen time so re-polling the same
+        entry overwrites the same point (the modem keeps a rolling log), rather than
+        piling up duplicates.  NOTE: the modem reports times in its own local clock;
+        if that isn't UTC the events will be offset from the stats points.
+    """
+    logging.info('Sending %s event log entries to InfluxDB (%s:%s)', len(events),
+                 config['influx_host'], config['influx_port'])
+
+    from influxdb import InfluxDBClient
+    from influxdb.exceptions import InfluxDBClientError, InfluxDBServerError
+
+    influx_client = InfluxDBClient(
+        config['influx_host'],
+        config['influx_port'],
+        config['influx_username'],
+        config['influx_password'],
+        config['influx_database'],
+        config['influx_use_ssl'],
+        config['influx_verify_ssl'],
+    )
+
+    series = []
+    for event in events:
+        try:
+            event_time = datetime.strptime(event['first_time'], '%Y-%m-%d, %H:%M:%S')
+            timestamp = event_time.strftime('%Y-%m-%dT%H:%M:%SZ')
+        except (ValueError, KeyError):
+            # Fall back to write-time if the modem's timestamp can't be parsed.
+            timestamp = datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        series.append({
+            'measurement': 'docsis_events',
+            'time': timestamp,
+            'fields': {
+                'count': int(event['counts']) if event.get('counts', '').isdigit() else 1,
+                'description': event.get('text', ''),
+            },
+            'tags': {
+                'level': event.get('level_name') or 'Unknown',
+                'priority': event.get('priority') or '',
+                'event_id': event.get('event_id') or '',
+            }
+        })
+
+    try:
+        influx_client.write_points(series)
+    except (InfluxDBClientError, ConnectionError, InfluxDBServerError, ConnectionRefusedError) as exception:
+
+        # If DB doesn't exist, try to create it
+        if hasattr(exception, 'code') and exception.code == 404:
+            logging.warning('Database %s Does Not Exist.  Attempting to create database',
+                            config['influx_database'])
+            influx_client.create_database(config['influx_database'])
+            influx_client.write_points(series)
+        else:
+            logging.error(exception)
+            logging.error('Failed To Write Event Log To InfluxDB')
+            return
+
+    logging.info('Successfully wrote event log to InfluxDB')
 
 
 def error_exit(message, config=None, sleep=True):

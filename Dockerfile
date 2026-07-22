@@ -9,6 +9,7 @@ ENV arris_stats_debug=False \
   modem_username=admin \
   modem_password=None \
   modem_model=sb8200 \
+  poll_event_log=False \
   exit_on_auth_error=True \
   exit_on_html_error=True \
   clear_auth_token_on_html_error=True \

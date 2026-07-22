@@ -21,6 +21,7 @@ class TestArrisStats(unittest.TestCase):
         'modem_username': 'admin',
         'modem_password': None,
         'modem_model': 'sb8200',
+        'poll_event_log': False,
         'exit_on_auth_error': True,
         'exit_on_html_error': True,
         'clear_auth_token_on_html_error': True,
@@ -200,6 +201,47 @@ class TestArrisStats(unittest.TestCase):
         self.assertEqual(float(first_down['power']), -2.4)
         self.assertEqual(int(ofdm['corrected']), 9191740626)
         self.assertEqual(float(first_up['power']), 49.3)
+
+    # A slice of a real CM1000v2 EventLog.asp: the events live only in the JS
+    # InitTagValue() pseudo-XML string.  Includes a Critical T3-timeout event.
+    CM1000_EVENT_LOG_HTML = """
+    <html><head><script language="javascript" type="text/javascript">
+        function InitTagValue()
+        {
+            var xmlFormat = '<docsDevEventTable><tr><docsDevEvIndex>1</docsDevEvIndex><docsDevEvFirstTime>2026-07-22, 03:32:16</docsDevEvFirstTime><docsDevEvLastTime>2026-07-22, 03:32:16</docsDevEvLastTime><docsDevEvCounts>1</docsDevEvCounts><docsDevEvLevel>Notice (6)</docsDevEvLevel><docsDevEvId>74010100</docsDevEvId><docsDevEvText>CM-STATUS message sent. Event Type Code: 24; Chan ID: 193 194;CM-VER=3.1;</docsDevEvText></tr><tr><docsDevEvIndex>2</docsDevEvIndex><docsDevEvFirstTime>2026-07-21, 06:02:00</docsDevEvFirstTime><docsDevEvLastTime>2026-07-21, 14:58:35</docsDevEvLastTime><docsDevEvCounts>2</docsDevEvCounts><docsDevEvLevel>Critical (3)</docsDevEvLevel><docsDevEvId>82000500</docsDevEvId><docsDevEvText>Started Unicast Maintenance Ranging - No Response received - T3 time-out;CM-VER=3.1;</docsDevEvText></tr></docsDevEventTable>';
+            return xmlFormat;
+        }
+        function BodyInit() { drawTableFromXML('eventlog_table', InitTagValue(), onAddRowCB); }
+    </script></head><body></body></html>
+    """
+
+    def test_parse_event_log_cm1000(self):
+        """ Test parsing of the Netgear CM1000v2 event log JS string """
+
+        events = netgear_cm1000.parse_event_log(self.CM1000_EVENT_LOG_HTML)
+
+        self.assertEqual(len(events), 2)
+
+        first = events[0]
+        self.assertEqual(first['index'], '1')
+        self.assertEqual(first['first_time'], '2026-07-22, 03:32:16')
+        self.assertEqual(first['counts'], '1')
+        self.assertEqual(first['level'], 'Notice (6)')
+        self.assertEqual(first['level_name'], 'Notice')
+        self.assertEqual(first['priority'], '6')
+        self.assertEqual(first['event_id'], '74010100')
+        self.assertIn('CM-STATUS message sent', first['text'])
+
+        # The Critical T3-timeout event is captured with its level split out.
+        critical = events[1]
+        self.assertEqual(critical['level_name'], 'Critical')
+        self.assertEqual(critical['priority'], '3')
+        self.assertIn('T3 time-out', critical['text'])
+        self.assertEqual(critical['counts'], '2')
+
+    def test_parse_event_log_cm1000_missing(self):
+        """ A page without the event log string yields an empty list, not an error """
+        self.assertEqual(netgear_cm1000.parse_event_log('<html><body>nope</body></html>'), [])
 
     def test_config_file(self):
         """ Ensure the config file as the same hard coded defaults as default_config """
