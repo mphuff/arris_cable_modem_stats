@@ -3,6 +3,7 @@ import re
 import unittest
 import tempfile
 import src.arris_stats as arris_stats
+import src.modems.netgear_cm1000 as netgear_cm1000
 
 
 class TestArrisStats(unittest.TestCase):
@@ -127,6 +128,50 @@ class TestArrisStats(unittest.TestCase):
 
         empty_dict = {}
         self.assertEqual(default_config, empty_dict)  # default_config should be empty, if not then the Dockerfile is missing params
+
+    def test_parse_html_cm1000(self):
+        """ Test parsing of the Netgear CM1000 DocsisStatus JavaScript strings """
+
+        # Minimal reproduction of the Netgear DocsisStatus.htm structure: the channel
+        # data lives in `var tagValueList` strings inside JS init functions.  The first
+        # token is the channel count, then fixed-width groups per channel.
+        html = """
+        <html><head><script>
+        function InitDsTableTagValue() {
+            var tagValueList = '3|1|Locked|QAM256|9|477000000 Hz|3.6 dBmV|38.6 dB|1000|20|2|Locked|QAM256|10|483000000 Hz|3.8 dBmV|38.9 dB|1100|15|3|Locked|OFDM PLC|33|850000000 Hz|4.1 dBmV|39.0 dB|500|0|';
+            InitTagValue(tagValueList);
+        }
+        function InitCmIpProvModeTag() {}
+        function InitUsTableTagValue() {
+            var tagValueList = '2|1|Locked|ATDMA|1|5120 Ksym/sec|29800000 Hz|44.5 dBmV|2|Locked|ATDMA|2|5120 Ksym/sec|23600000 Hz|45.0 dBmV|';
+            InitTagValue(tagValueList);
+        }
+        </script></head><body></body></html>
+        """
+
+        stats = netgear_cm1000.parse(html)
+
+        # Downstream: 3 channels parsed, units stripped
+        self.assertEqual(len(stats['downstream']), 3)
+        first_down = stats['downstream'][0]
+        self.assertEqual(first_down['channel_id'], '9')
+        self.assertEqual(first_down['frequency'], '477000000')
+        self.assertEqual(first_down['power'], '3.6')
+        self.assertEqual(first_down['snr'], '38.6')
+        self.assertEqual(first_down['corrected'], '1000')
+        self.assertEqual(first_down['uncorrectables'], '20')
+
+        # Upstream: 2 channels parsed, only channel_id/frequency/power retained
+        self.assertEqual(len(stats['upstream']), 2)
+        first_up = stats['upstream'][0]
+        self.assertEqual(first_up['channel_id'], '1')
+        self.assertEqual(first_up['frequency'], '29800000')
+        self.assertEqual(first_up['power'], '44.5')
+
+        # The parsed values must survive the same numeric casts send_to_influx() applies
+        self.assertEqual(int(first_down['frequency']), 477000000)
+        self.assertEqual(float(first_down['power']), 3.6)
+        self.assertEqual(float(first_up['power']), 44.5)
 
     def test_config_file(self):
         """ Ensure the config file as the same hard coded defaults as default_config """

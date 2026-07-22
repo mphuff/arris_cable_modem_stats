@@ -1,12 +1,37 @@
 # arris_cable_modem_stats
 
-This is a Python script to scrape stats from the Arris cable modem web interface.  Results are meant to be sent to InfluxDB for use with Grafana, but other targets could be added.  This currently only works with the Arris SB8200.  Credit goes to https://github.com/billimek/SB6183-stats-for-influxdb
+This is a Python script to scrape stats from a cable modem's web interface.  Results are meant to be sent to InfluxDB for use with Grafana, but other targets could be added.  Supported modems are the Arris **SB8200** and the Netgear **CM1000 / CM1000v2**.  Credit goes to https://github.com/billimek/SB6183-stats-for-influxdb
+
+Which modem is scraped is selected with the `modem_model` config setting (`sb8200` or `cm1000`).
 
 
 ## Authentication
 In late Oct 2020, Comcast deployed firmware updates to the SB8200 which now require authenticating against the modem.  If your modem requires authentication (you get a login page when browsing to https://192.168.100.1/), then you must edit your config.ini file (or set the matching ENV variables) and set ```modem_auth_required``` to ```True```, and set ```modem_password``` appropriately.  By default, your modem's password is the last eight characters of the serial number, located on a sticker on the bottom of the modem.
 
 There is some kind of bug (at least with Comcast's firmware) where the modem cannot handle more than ~10 sessions.  Once those sessions have been used up, it seems you must wait for them to expire or reboot the modem.  I have not been able to successfully log out of the sessions, but this script attempts to keep reusing the same session as long as it can.
+
+## Netgear CM1000 / CM1000v2
+
+The Netgear CM1000 (and CM1000v2) DOCSIS 3.1 modem is supported by setting `modem_model = cm1000`.  A few differences from the SB8200:
+
+- The status page lives at `http://192.168.100.1/DocsisStatus.htm` (plain HTTP, not HTTPS).
+- Authentication uses standard **HTTP Basic Auth** rather than the SB8200's token-cookie login.  The default username is `admin`; the password is whatever you set when you first configured the modem.
+- Netgear does not render the channel tables as static HTML — the data is embedded as pipe-delimited strings inside the page's JavaScript, which this script extracts directly.  Both the DOCSIS 3.0 (QAM) and DOCSIS 3.1 (OFDM/OFDMA) channels are parsed.
+
+Example config for a CM1000 behind Comcast (the rest of the settings are the same as the SB8200):
+
+```
+modem_model = cm1000
+modem_url = http://192.168.100.1/DocsisStatus.htm
+modem_verify_ssl = False
+modem_auth_required = True
+modem_username = admin
+modem_password = your_modem_password
+```
+
+The CM1000 writes to the same InfluxDB measurements (`downstream_statistics` / `upstream_statistics`) as the SB8200, so the existing [SB8200 Grafana dashboard](grafana/sb8200_grafana.json) works for it without changes.
+
+> Netgear firmware revisions vary slightly in how they format the `DocsisStatus.htm` JavaScript.  If you get "Failed to get any downstream/upstream stats" errors, run with `--debug` to log the raw values the parser found, and open an issue with a copy of your modem's page source (View Source on `http://192.168.100.1/DocsisStatus.htm`) so the parser can be adjusted.
 
 ## Run Locally
 
@@ -50,7 +75,7 @@ Config settings can be provided by the config.ini file, or set as ENV variables.
 - modem_username = admin
 - modem_password = None
 - modem_model = sb8200
-    - only sb8200 is supported at this time
+    - `sb8200` (Arris) and `cm1000` (Netgear CM1000 / CM1000v2) are supported
 - exit_on_auth_error = True
     - Any auth error will cause an exit, useful when running in a Docker container to get a new session
 - exit_on_html_error = True
