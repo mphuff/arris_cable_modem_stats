@@ -24,8 +24,8 @@ Supported modems (selected via the `modem_model` setting):
   - `__init__.py` — the registry (`get_modem(model)`, `SUPPORTED`).
   - `common.py` — shared HTTP plumbing (`HEADERS`, `http_get`).
   - `arris_sb8200.py` — Arris SB8200 (token-cookie login, BeautifulSoup tables).
-  - `netgear_cm1000.py` — Netgear CM1000/CM1000v2 (HTTP Basic Auth, JS
-    `tagValueList` string parsing).
+  - `netgear_cm1000.py` — Netgear CM1000/CM1000v2 (`webToken` form login →
+    session cookie, BeautifulSoup tables located by id).
 - `src/config.ini` — default config file (one `key = value` per line, no INI
   section headers — the loader injects a synthetic `[MAIN]` section).
 - `src/requirements.txt` — pinned dependencies.
@@ -42,9 +42,10 @@ Supported modems (selected via the `modem_model` setting):
 Every module in `src/modems/` exposes the same small API, which the driver relies
 on (see `src/modems/__init__.py`):
 
-- `USES_LOGIN_TOKEN: bool` — whether the driver runs a token-login pre-step
-  before fetching (SB8200) or the modem authenticates per-request (CM1000).
-- `login(config)` — return a credential/cookie value, or `None`.
+- `USES_LOGIN_TOKEN: bool` — whether the driver runs a login pre-step before
+  fetching. Both current modems set this `True`, but the credential differs:
+  SB8200 returns a cookie hash, CM1000 returns an authenticated `requests.Session`.
+- `login(config)` — return a credential (cookie hash, session, or token), or `None`.
 - `get_html(config, credential)` — fetch the status page, return raw html or `None`.
 - `parse(html)` — return the parser-contract dict below.
 
@@ -87,10 +88,11 @@ Values are strings with units stripped (e.g. `'477000000'`, not
 shape identical across models is what lets all models reuse `send_to_influx()`
 and the same Grafana dashboard.
 
-SB8200 status pages are static HTML tables (parsed with BeautifulSoup). Netgear
-pages embed the data as pipe-delimited strings inside JavaScript
-(`var tagValueList = '...'`), extracted with regex in
-`netgear_cm1000.get_tag_value_list()`.
+Both modems' status pages are static HTML tables parsed with BeautifulSoup. The
+CM1000 locates its tables by id (`dsTable` / `usTable` / `d31dsTable` /
+`d31usTable`, covering DOCSIS 3.0 + 3.1) — note its page *also* contains
+JavaScript `tagValueList` strings, but on that firmware those hold **stale**
+placeholder data and are deliberately ignored.
 
 ## Config consistency — important
 

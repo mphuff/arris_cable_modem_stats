@@ -1,98 +1,208 @@
 """
     Netgear CM1000 / CM1000v2 support.
 
-    The CM1000 authenticates its status page with plain HTTP Basic Auth (no token
-    pre-step), and — unlike the SB8200 — does not render the channel tables as
-    static HTML.  Instead the firmware ships the data as pipe-delimited strings
-    inside JavaScript (var tagValueList = '...') which the page's own JS unpacks
-    into the visible tables.  We pull those strings out directly with a regex.
+    Auth (verified against a CM1000v2): NOT HTTP Basic Auth.  Login is a form POST
+    guarded by a per-page-load CSRF-like `webToken`, in three steps:
 
-    parse() returns the same dict shape as the SB8200 module so it feeds straight
-    into the shared InfluxDB writer and reuses the existing Grafana dashboard.
+      1. GET  /GenieLogin.asp        -> sets cookies, embeds the webToken
+      2. POST /goform/GenieLogin     -> loginUsername / loginPassword / webToken / login=1
+                                        (send the step-1 cookies + a Referer)
+      3. GET  /DocsisStatus.asp      -> the real status page, using the session cookie
+
+    The management interface is plain HTTP only (no HTTPS).  Crucially, the modem
+    does NOT return 401/302 when unauthenticated -- it returns 200 with a tiny
+    JavaScript redirect stub -- so "am I logged in?" must be decided by sniffing the
+    response body, not the HTTP status code.
+
+    Parsing: the live channel data is rendered server-side into static HTML tables
+    (ids dsTable / usTable / d31dsTable / d31usTable), which is what a non-JS client
+    (curl / requests) receives.  NOTE: the page also contains JavaScript
+    `InitDsTableTagValue()` / `InitUsTableTagValue()` functions with a
+    `var tagValueList = '...'` string -- on this firmware those hold STALE placeholder
+    data, not the live values, so we deliberately parse the tables and ignore the JS.
+
+    parse() returns the same dict shape as the SB8200 module so it feeds straight into
+    the shared InfluxDB writer and Grafana dashboard.
 """
 # pylint: disable=line-too-long
 
 import re
 import logging
+from urllib.parse import urlparse
 
-from .common import http_get
+import requests
 
-# The CM1000 uses per-request HTTP Basic Auth, so there is no token login pre-step.
-USES_LOGIN_TOKEN = False
+from .common import HEADERS, http_get
+
+# The CM1000 needs the form-login pre-step (which establishes a session cookie)
+# before the status page can be fetched.
+USES_LOGIN_TOKEN = True
+
+LOGIN_PAGE = 'GenieLogin.asp'
+LOGIN_ACTION = 'goform/GenieLogin'
+
+# The modem's HTTP server is slow and occasionally leaves the connection hanging.
+REQUEST_TIMEOUT = 15
+
+# Column index of each stat within a table's data-row <td> cells, per table id.
+# Downstream tables carry snr/corrected/uncorrectables; upstream tables do not.
+#
+#   dsTable    (DOCSIS 3.0 QAM) : Channel|Lock|Modulation|ChannelID|Frequency|Power|SNR|Unerrored|Correctable|Uncorrectable
+#   d31dsTable (DOCSIS 3.1 OFDM): Channel|Lock|Mod/Profile|ChannelID|Frequency|Power|SNR|SubcarrierRange|Unerrored|Correctable|Uncorrectable
+#   usTable    (DOCSIS 3.0)     : Channel|Lock|Modulation|ChannelID|Frequency|Power
+#   d31usTable (DOCSIS 3.1 OFDMA): Channel|Lock|Mod/Profile|ChannelID|Frequency|Power
+DOWNSTREAM_TABLES = {
+    'dsTable':    {'channel_id': 3, 'frequency': 4, 'power': 5, 'snr': 6, 'corrected': 8, 'uncorrectables': 9},
+    'd31dsTable': {'channel_id': 3, 'frequency': 4, 'power': 5, 'snr': 6, 'corrected': 9, 'uncorrectables': 10},
+}
+UPSTREAM_TABLES = {
+    'usTable':    {'channel_id': 3, 'frequency': 4, 'power': 5},
+    'd31usTable': {'channel_id': 3, 'frequency': 4, 'power': 5},
+}
 
 
-def login(config):  # pylint: disable=unused-argument
-    """ The CM1000 has no separate login step; Basic Auth is applied per request
-        in get_html().  Present only so every modem module exposes the same API.
+def base_url(config):
+    """ Derive scheme://host from the configured status-page URL so we can build the
+        login-page and login-action URLs without needing extra config keys.
     """
-    return None
+    parts = urlparse(config['modem_url'])
+    return '%s://%s' % (parts.scheme, parts.netloc)
 
 
-def get_html(config, credential):  # pylint: disable=unused-argument
-    """ Fetch the DocsisStatus page using HTTP Basic Auth, return raw html (or None). """
+def login(config):
+    """ Run the CM1000 form login and return an authenticated requests.Session (used
+        as the "credential" the driver hands back to get_html), or None on failure.
+    """
+    base = base_url(config)
+    login_url = '%s/%s' % (base, LOGIN_PAGE)
+    action_url = '%s/%s' % (base, LOGIN_ACTION)
+    verify_ssl = config['modem_verify_ssl']
+
+    session = requests.Session()
+    session.headers.update(HEADERS)
+
+    logging.info('Obtaining login session from Netgear modem at %s', login_url)
+
+    # 1. GET the login page: this sets the session cookies and embeds the webToken.
+    try:
+        resp = session.get(login_url, verify=verify_ssl, timeout=REQUEST_TIMEOUT)
+    except Exception as exception:  # pylint: disable=broad-except
+        logging.error(exception)
+        logging.error('Error fetching Netgear login page %s', login_url)
+        return None
+
+    if resp.status_code != 200:
+        logging.error('Error fetching Netgear login page %s (status %s)', login_url, resp.status_code)
+        return None
+
+    token = get_web_token(resp.text)
+    if not token:
+        logging.error('Could not find webToken on Netgear login page; cannot log in')
+        return None
+    logging.debug('scraped webToken: %s', token)
+
+    # 2. POST the credentials with the token (Referer helps some firmwares).
+    payload = {
+        'loginUsername': config['modem_username'],
+        'loginPassword': config['modem_password'],
+        'webToken': token,
+        'login': '1',
+    }
+    try:
+        resp = session.post(action_url, data=payload, headers={'Referer': login_url},
+                            verify=verify_ssl, timeout=REQUEST_TIMEOUT)
+    except Exception as exception:  # pylint: disable=broad-except
+        logging.error(exception)
+        logging.error('Error posting Netgear login to %s', action_url)
+        return None
+
+    if resp.status_code != 200:
+        logging.error('Netgear login POST to %s returned status %s', action_url, resp.status_code)
+        return None
+
+    # The modem returns 200 even on a bad login and simply re-serves the login form,
+    # so detect failure by content.  (A concurrent admin session elsewhere can also
+    # cause this -- the CM1000 only allows one admin session at a time.)
+    if 'loginUsername' in resp.text or 'GenieLogin' in resp.text:
+        logging.error('Netgear login failed (received the login form again). Check username/password, '
+                      'or another admin session (a browser logged into the modem) may be active.')
+        return None
+
+    return session
+
+
+def get_html(config, credential):
+    """ Fetch the DocsisStatus page.  `credential` is the authenticated Session from
+        login(); returns the raw html, or None (including when the modem hands back an
+        unauthenticated redirect stub with a 200 status).
+    """
     url = config['modem_url']
     verify_ssl = config['modem_verify_ssl']
 
-    auth = None
-    if config['modem_auth_required']:
-        auth = (config['modem_username'], config['modem_password'])
-
     logging.info('Retreiving stats from %s', url)
-    return http_get(url, verify_ssl, auth=auth)
+
+    # If auth isn't required (unusual for the CM1000) we have no session; best effort.
+    if credential is None:
+        return _reject_stub(http_get(url, verify_ssl))
+
+    session = credential
+    try:
+        resp = session.get(url, headers={'Referer': base_url(config) + '/'},
+                           verify=verify_ssl, timeout=REQUEST_TIMEOUT)
+    except Exception as exception:  # pylint: disable=broad-except
+        logging.error(exception)
+        logging.error('Error retreiving html from %s', url)
+        return None
+
+    if resp.status_code != 200:
+        logging.error('Error retreiving html from %s (status %s)', url, resp.status_code)
+        return None
+
+    return _reject_stub(resp.text)
+
+
+def _reject_stub(html):
+    """ Return the html only if it is the real status page; None if it is the
+        unauthenticated JavaScript redirect stub (which the modem serves with a 200).
+    """
+    if not html:
+        return None
+    if 'redirectPage' in html or 'GenieLogin.asp' in html:
+        logging.error('Netgear returned an unauthenticated redirect stub; the session may have '
+                      'expired or another admin is logged into the modem')
+        return None
+    return html
+
+
+def get_web_token(html):
+    """ Scrape the webToken from the login page.  Netgear renders it UNQUOTED
+        (e.g. `name="webToken" value=1784158156 />`), so the regex must accept both
+        quoted and unquoted values, in either attribute order.
+    """
+    match = re.search(r'name=["\']?webToken["\']?[^>]*value=["\']?(\d+)', html, re.IGNORECASE)
+    if match:
+        return match.group(1)
+    # Some firmwares emit value before name.
+    match = re.search(r'value=["\']?(\d+)["\']?[^>]*name=["\']?webToken', html, re.IGNORECASE)
+    return match.group(1) if match else None
 
 
 def parse(html):
-    """ Parse the Netgear DocsisStatus JavaScript strings into the modem stats dict. """
+    """ Parse the Netgear DocsisStatus page into the modem stats dict. """
     logging.info('Parsing HTML for modem model cm1000')
 
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, 'html.parser')
+
     stats = {'downstream': [], 'upstream': []}
-
-    # Downstream: a leading token holds the channel count, then 9 fields per channel:
-    # channel, lock status, modulation, channel_id, frequency, power, snr, correctables, uncorrectables
-    downstream_raw = get_tag_value_list(html, 'InitDsTableTagValue')
-    if downstream_raw:
-        tokens = downstream_raw.split('|')
-        tokens.pop(0)  # leading channel count
-        while len(tokens) >= 9:
-            channel, tokens = tokens[0:9], tokens[9:]
-
-            channel_id = channel[3].strip()
-            # Unlocked / empty channels have a non-numeric channel id, skip them
-            if not channel_id.isdigit():
-                continue
-
-            stats['downstream'].append({
-                'channel_id': channel_id,
-                'frequency': clean_number(channel[4]),
-                'power': clean_number(channel[5]),
-                'snr': clean_number(channel[6]),
-                'corrected': clean_number(channel[7]),
-                'uncorrectables': clean_number(channel[8]),
-            })
+    for table_id, field_map in DOWNSTREAM_TABLES.items():
+        stats['downstream'].extend(parse_channel_table(soup, table_id, field_map))
+    for table_id, field_map in UPSTREAM_TABLES.items():
+        stats['upstream'].extend(parse_channel_table(soup, table_id, field_map))
 
     logging.debug('downstream stats: %s', stats['downstream'])
     if not stats['downstream']:
         logging.error('Failed to get any downstream stats! Probably a parsing issue in parse() for cm1000')
-
-    # Upstream: a leading token holds the channel count, then 7 fields per channel:
-    # channel, lock status, channel type, channel_id, symbol rate, frequency, power
-    upstream_raw = get_tag_value_list(html, 'InitUsTableTagValue')
-    if upstream_raw:
-        tokens = upstream_raw.split('|')
-        tokens.pop(0)  # leading channel count
-        while len(tokens) >= 7:
-            channel, tokens = tokens[0:7], tokens[7:]
-
-            channel_id = channel[3].strip()
-            if not channel_id.isdigit():
-                continue
-
-            stats['upstream'].append({
-                'channel_id': channel_id,
-                'frequency': clean_number(channel[5]),
-                'power': clean_number(channel[6]),
-            })
-
     logging.debug('upstream stats: %s', stats['upstream'])
     if not stats['upstream']:
         logging.error('Failed to get any upstream stats! Probably a parsing issue in parse() for cm1000')
@@ -100,18 +210,33 @@ def parse(html):
     return stats
 
 
-def get_tag_value_list(html, init_function):
-    """ Pull the first `var tagValueList = '...'` string that follows the given
-        JavaScript init function (e.g. InitDsTableTagValue) on the status page.
+def parse_channel_table(soup, table_id, field_map):
+    """ Parse one channel table (located by its id) into a list of stat dicts, one per
+        locked channel.  Rows for un-provisioned channels are reported by the modem with
+        channel_id 0 / "Not Locked" and are skipped.
     """
-    match = re.search(
-        re.escape(init_function) + r"[\s\S]*?var\s+tagValueList\s*=\s*'([^']*)'",
-        html,
-    )
-    if not match:
-        logging.error('Could not find tagValueList for %s in Netgear status page', init_function)
-        return None
-    return match.group(1)
+    table = soup.find('table', id=table_id)
+    if not table:
+        return []
+
+    max_index = max(field_map.values())
+    channels = []
+    for row in table.find_all('tr'):
+        cells = [cell.get_text(strip=True) for cell in row.find_all('td')]
+
+        # Data rows start with a numeric channel index; skip the header row.
+        if not cells or not cells[0].isdigit() or len(cells) <= max_index:
+            continue
+
+        channel_id = cells[field_map['channel_id']].strip()
+        # Un-provisioned / not-locked channels report channel_id 0; skip them so we
+        # don't emit zero-valued points that also collide on the channel_id tag.
+        if not channel_id.isdigit() or channel_id == '0':
+            continue
+
+        channels.append({key: clean_number(cells[idx]) for key, idx in field_map.items()})
+
+    return channels
 
 
 def clean_number(value):

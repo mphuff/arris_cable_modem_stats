@@ -14,15 +14,16 @@ There is some kind of bug (at least with Comcast's firmware) where the modem can
 
 The Netgear CM1000 (and CM1000v2) DOCSIS 3.1 modem is supported by setting `modem_model = cm1000`.  A few differences from the SB8200:
 
-- The status page lives at `http://192.168.100.1/DocsisStatus.htm` (plain HTTP, not HTTPS).
-- Authentication uses standard **HTTP Basic Auth** rather than the SB8200's token-cookie login.  The default username is `admin`; the password is whatever you set when you first configured the modem.
-- Netgear does not render the channel tables as static HTML — the data is embedded as pipe-delimited strings inside the page's JavaScript, which this script extracts directly.  Both the DOCSIS 3.0 (QAM) and DOCSIS 3.1 (OFDM/OFDMA) channels are parsed.
+- The status page lives at `http://192.168.100.1/DocsisStatus.asp` (plain HTTP — the management interface does not offer HTTPS).
+- Authentication is **not** HTTP Basic Auth.  Login is a form POST guarded by a CSRF-like `webToken`: the script GETs `/GenieLogin.asp` (to pick up cookies and scrape the token), POSTs the credentials to `/goform/GenieLogin`, and then fetches the status page with the resulting session cookie.  The default username is `admin`; the password is whatever you set when you first configured the modem.
+- The modem returns HTTP 200 with a JavaScript redirect stub when you are *not* logged in, so success is detected by inspecting the page content rather than the status code.
+- Both the DOCSIS 3.0 (QAM/ATDMA) and DOCSIS 3.1 (OFDM/OFDMA) channel tables are parsed; un-provisioned "Not Locked" channels are skipped.
 
 Example config for a CM1000 behind Comcast (the rest of the settings are the same as the SB8200):
 
 ```
 modem_model = cm1000
-modem_url = http://192.168.100.1/DocsisStatus.htm
+modem_url = http://192.168.100.1/DocsisStatus.asp
 modem_verify_ssl = False
 modem_auth_required = True
 modem_username = admin
@@ -31,7 +32,9 @@ modem_password = your_modem_password
 
 The CM1000 writes to the same InfluxDB measurements (`downstream_statistics` / `upstream_statistics`) as the SB8200, so the existing [SB8200 Grafana dashboard](grafana/sb8200_grafana.json) works for it without changes.
 
-> Netgear firmware revisions vary slightly in how they format the `DocsisStatus.htm` JavaScript.  If you get "Failed to get any downstream/upstream stats" errors, run with `--debug` to log the raw values the parser found, and open an issue with a copy of your modem's page source (View Source on `http://192.168.100.1/DocsisStatus.htm`) so the parser can be adjusted.
+> **One admin session at a time.** The CM1000 only allows a single admin session, so logging in from the script will log out a browser session on the modem (and vice versa).  The script keeps and reuses one session across polls to minimize this; if the session expires it simply logs in again on the next interval.
+>
+> Netgear firmware revisions vary in how `DocsisStatus.asp` is laid out.  If you get "Failed to get any downstream/upstream stats" errors, run with `--debug` to log the parsed channel lists, and open an issue with a copy of your modem's page source so the parser can be adjusted.
 
 ## Run Locally
 

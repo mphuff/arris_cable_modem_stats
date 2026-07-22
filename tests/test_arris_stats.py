@@ -129,49 +129,77 @@ class TestArrisStats(unittest.TestCase):
         empty_dict = {}
         self.assertEqual(default_config, empty_dict)  # default_config should be empty, if not then the Dockerfile is missing params
 
-    def test_parse_html_cm1000(self):
-        """ Test parsing of the Netgear CM1000 DocsisStatus JavaScript strings """
-
-        # Minimal reproduction of the Netgear DocsisStatus.htm structure: the channel
-        # data lives in `var tagValueList` strings inside JS init functions.  The first
-        # token is the channel count, then fixed-width groups per channel.
-        html = """
-        <html><head><script>
+    # Trimmed but faithful reproduction of a real CM1000v2 DocsisStatus.asp: live data
+    # is in the server-rendered tables (dsTable / usTable / d31dsTable / d31usTable),
+    # while the JS InitDsTableTagValue() carries STALE placeholder values that must be
+    # ignored.  Not-locked channels report channel_id 0 and should be skipped.
+    CM1000_DOCSIS_STATUS_HTML = """
+    <html><head><script language="javascript" type="text/javascript">
         function InitDsTableTagValue() {
-            var tagValueList = '3|1|Locked|QAM256|9|477000000 Hz|3.6 dBmV|38.6 dB|1000|20|2|Locked|QAM256|10|483000000 Hz|3.8 dBmV|38.9 dB|1100|15|3|Locked|OFDM PLC|33|850000000 Hz|4.1 dBmV|39.0 dB|500|0|';
-            InitTagValue(tagValueList);
+            // stale placeholder data that must NOT be parsed
+            var tagValueList = '8|1|Locked|QAM64|143|453000000 Hz|-2.5|48.5|2|Not Locked|Unknown|0|0 Hz|0.0|0.0';
+            return tagValueList.split("|");
         }
-        function InitCmIpProvModeTag() {}
-        function InitUsTableTagValue() {
-            var tagValueList = '2|1|Locked|ATDMA|1|5120 Ksym/sec|29800000 Hz|44.5 dBmV|2|Locked|ATDMA|2|5120 Ksym/sec|23600000 Hz|45.0 dBmV|';
-            InitTagValue(tagValueList);
-        }
-        </script></head><body></body></html>
-        """
+    </script></head><body>
+      <table border="1" id="dsTable" class="TableStyle">
+        <tr><td><span class="thead">Channel</span></td><td><span class="thead">Lock Status</span></td><td><span class="thead">Modulation</span></td><td><span class="thead">Channel ID</span></td><td><span class="thead">Frequency</span></td><td><span class="thead">Power</span></td><td><span class="thead">SNR / MER</span></td><td><span class="thead">Unerrored Codewords</span></td><td><span class="thead">Correctable Codewords</span></td><td><span class="thead">Uncorrectable Codewords</span></td></tr>
+        <tr><td>1</td><td>Locked</td><td>QAM256</td><td>20</td><td>501000000 Hz</td><td>-2.4 dBmV</td><td>40.6 dB</td><td>2774670126</td><td>1</td><td>0</td></tr>
+        <tr><td>2</td><td>Locked</td><td>QAM256</td><td>13</td><td>459000000 Hz</td><td>-2.1 dBmV</td><td>40.2 dB</td><td>2774682192</td><td>3</td><td>0</td></tr>
+      </table>
+      <table border="1" id="usTable" class="TableStyle">
+        <tr><td><span class="thead">Channel</span></td><td><span class="thead">Lock Status</span></td><td><span class="thead">Modulation</span></td><td><span class="thead">Channel ID</span></td><td><span class="thead">Frequency</span></td><td><span class="thead">Power</span></td></tr>
+        <tr><td>1</td><td>Locked</td><td>ATDMA</td><td>1</td><td>16400000 Hz</td><td>49.3 dBmV</td></tr>
+        <tr><td>2</td><td>Locked</td><td>ATDMA</td><td>2</td><td>22800000 Hz</td><td>48.5 dBmV</td></tr>
+        <tr><td>5</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td></tr>
+      </table>
+      <table border="1" id="d31dsTable" class="TableStyle">
+        <tr><td><span class="thead">Channel</span></td><td><span class="thead">Lock Status</span></td><td><span class="thead">Modulation / Profile ID</span></td><td><span class="thead">Channel ID</span></td><td><span class="thead">Frequency</span></td><td><span class="thead">Power</span></td><td><span class="thead">SNR / MER</span></td><td><span class="thead">Active Subcarrier Number Range</span></td><td><span class="thead">Unerrored Codewords</span></td><td><span class="thead">Correctable Codewords</span></td><td><span class="thead">Uncorrectable Codewords</span></td></tr>
+        <tr><td>1</td><td>Locked</td><td>0, 1, 2, 3</td><td>193</td><td>722000000 Hz</td><td>-6.6 dBmV</td><td>33.3 dB</td><td>448 ~ 3647</td><td>9376233741</td><td>9191740626</td><td>87931</td></tr>
+      </table>
+      <table border="1" id="d31usTable" class="TableStyle">
+        <tr><td><span class="thead">Channel</span></td><td><span class="thead">Lock Status</span></td><td><span class="thead">Modulation / Profile ID</span></td><td><span class="thead">Channel ID</span></td><td><span class="thead">Frequency</span></td><td><span class="thead">Power</span></td></tr>
+        <tr><td>1</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td>0 dBmV</td></tr>
+      </table>
+    </body></html>
+    """
 
-        stats = netgear_cm1000.parse(html)
+    def test_parse_html_cm1000(self):
+        """ Test parsing of a real CM1000v2 DocsisStatus.asp (server-rendered tables) """
 
-        # Downstream: 3 channels parsed, units stripped
+        stats = netgear_cm1000.parse(self.CM1000_DOCSIS_STATUS_HTML)
+
+        # Downstream = 2 locked QAM (dsTable) + 1 locked OFDM (d31dsTable). The stale
+        # JS placeholder and the not-locked rows are not counted.
         self.assertEqual(len(stats['downstream']), 3)
-        first_down = stats['downstream'][0]
-        self.assertEqual(first_down['channel_id'], '9')
-        self.assertEqual(first_down['frequency'], '477000000')
-        self.assertEqual(first_down['power'], '3.6')
-        self.assertEqual(first_down['snr'], '38.6')
-        self.assertEqual(first_down['corrected'], '1000')
-        self.assertEqual(first_down['uncorrectables'], '20')
 
-        # Upstream: 2 channels parsed, only channel_id/frequency/power retained
+        first_down = stats['downstream'][0]
+        self.assertEqual(first_down['channel_id'], '20')
+        self.assertEqual(first_down['frequency'], '501000000')
+        self.assertEqual(first_down['power'], '-2.4')
+        self.assertEqual(first_down['snr'], '40.6')
+        self.assertEqual(first_down['corrected'], '1')          # Correctable Codewords col
+        self.assertEqual(first_down['uncorrectables'], '0')     # Uncorrectable Codewords col
+
+        # The OFDM (DOCSIS 3.1) channel is picked up with its shifted columns.
+        ofdm = stats['downstream'][-1]
+        self.assertEqual(ofdm['channel_id'], '193')
+        self.assertEqual(ofdm['power'], '-6.6')
+        self.assertEqual(ofdm['corrected'], '9191740626')
+        self.assertEqual(ofdm['uncorrectables'], '87931')
+
+        # Upstream = 2 locked ATDMA (usTable); the not-locked (channel_id 0) rows in
+        # usTable and d31usTable are skipped.
         self.assertEqual(len(stats['upstream']), 2)
         first_up = stats['upstream'][0]
         self.assertEqual(first_up['channel_id'], '1')
-        self.assertEqual(first_up['frequency'], '29800000')
-        self.assertEqual(first_up['power'], '44.5')
+        self.assertEqual(first_up['frequency'], '16400000')
+        self.assertEqual(first_up['power'], '49.3')
 
         # The parsed values must survive the same numeric casts send_to_influx() applies
-        self.assertEqual(int(first_down['frequency']), 477000000)
-        self.assertEqual(float(first_down['power']), 3.6)
-        self.assertEqual(float(first_up['power']), 44.5)
+        self.assertEqual(int(first_down['frequency']), 501000000)
+        self.assertEqual(float(first_down['power']), -2.4)
+        self.assertEqual(int(ofdm['corrected']), 9191740626)
+        self.assertEqual(float(first_up['power']), 49.3)
 
     def test_config_file(self):
         """ Ensure the config file as the same hard coded defaults as default_config """
