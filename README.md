@@ -79,7 +79,9 @@ Config settings can be provided by the config.ini file, or set as ENV variables.
 - arris_stats_debug = False
     - enables debug logs
 - destination = influxdb
-    - influxdb is the only valid option at this time
+    - `influxdb` or `file`.  Use `file` to dump each poll's data as JSON Lines (see below) when you don't have InfluxDB set up.
+- file_path = modem_stats.jsonl
+    - Output file used when `destination = file` (relative to the working directory unless absolute).
 - sleep_interval = 300
 - modem_url = https://192.168.100.1/cmconnectionstatus.html
 - modem_verify_ssl = False
@@ -116,6 +118,22 @@ You can enable debug logs in three ways:
     - ```pipenv run python3 sb8200_stats.py --debug --config config.ini```
 2. Set ENV variable ```arris_stats_debug = true```
 3. Set config.ini ```arris_stats_debug = true```
+
+## No InfluxDB? Dump to a file
+
+If you just want to try it (or don't have a time-series DB yet), set `destination = file`.  Each poll appends the same points InfluxDB would receive to `file_path` as JSON Lines (one JSON object per line):
+
+```
+destination = file
+file_path = modem_stats.jsonl
+```
+
+```bash
+python3 src/arris_stats.py --config src/config.ini --debug
+tail -f modem_stats.jsonl
+```
+
+Each line looks like `{"measurement": "downstream_statistics", "time": "...", "fields": {...}, "tags": {"channel_id": 20}}`, so it's easy to inspect with `jq` or import later.
 
 ## InfluxDB
 The database will be created automatically if the user has permissions (config.ini defaults to anonymous access).  You can set the database name in config.ini using the [INFLUXDB] database parameter.

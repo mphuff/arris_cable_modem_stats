@@ -1,5 +1,6 @@
 import os
 import re
+import json
 import unittest
 import tempfile
 import src.arris_stats as arris_stats
@@ -14,6 +15,7 @@ class TestArrisStats(unittest.TestCase):
         # Main
         'arris_stats_debug': False,
         'destination': 'influxdb',
+        'file_path': 'modem_stats.jsonl',
         'sleep_interval': 300,
         'modem_url': 'https://192.168.100.1/cmconnectionstatus.html',
         'modem_verify_ssl': False,
@@ -242,6 +244,31 @@ class TestArrisStats(unittest.TestCase):
     def test_parse_event_log_cm1000_missing(self):
         """ A page without the event log string yields an empty list, not an error """
         self.assertEqual(netgear_cm1000.parse_event_log('<html><body>nope</body></html>'), [])
+
+    def test_send_to_file(self):
+        """ The file destination writes InfluxDB-style points as JSON Lines """
+        stats = {
+            'downstream': [{'channel_id': '20', 'frequency': '501000000', 'power': '-2.4',
+                            'snr': '40.6', 'corrected': '1', 'uncorrectables': '0'}],
+            'upstream': [{'channel_id': '1', 'frequency': '16400000', 'power': '49.3'}],
+        }
+        out = tempfile.NamedTemporaryFile(mode='r', delete=False)
+        out.close()
+        config = {'file_path': out.name}
+
+        arris_stats.send_to_file(stats, config)
+
+        with open(out.name) as handle:
+            lines = [json.loads(line) for line in handle if line.strip()]
+
+        self.assertEqual(len(lines), 2)
+        measurements = {line['measurement'] for line in lines}
+        self.assertEqual(measurements, {'downstream_statistics', 'upstream_statistics'})
+
+        down = next(line for line in lines if line['measurement'] == 'downstream_statistics')
+        self.assertEqual(down['tags']['channel_id'], 20)
+        self.assertEqual(down['fields']['power'], -2.4)
+        self.assertEqual(down['fields']['frequency'], 501000000)
 
     def test_config_file(self):
         """ Ensure the config file as the same hard coded defaults as default_config """

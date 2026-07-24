@@ -8,6 +8,7 @@
 
 import os
 import sys
+import json
 import time
 import logging
 import argparse
@@ -94,6 +95,8 @@ def main():
         # Where should 6we send the results?
         if destination == 'influxdb':
             send_to_influx(stats, config)
+        elif destination == 'file':
+            send_to_file(stats, config)
         else:
             error_exit('Destination %s not supported!  Aborting.' % destination, sleep=False)
 
@@ -105,6 +108,8 @@ def main():
             events = modem.parse_event_log(event_html) if event_html else []
             if events and destination == 'influxdb':
                 send_events_to_influx(events, config)
+            elif events and destination == 'file':
+                send_events_to_file(events, config)
 
 
 def get_args():
@@ -126,6 +131,7 @@ def get_config(config_path=None):
         # Main
         'arris_stats_debug': False,
         'destination': 'influxdb',
+        'file_path': 'modem_stats.jsonl',
         'sleep_interval': 300,
         'modem_url': 'https://192.168.100.1/cmconnectionstatus.html',
         'modem_verify_ssl': False,
@@ -188,28 +194,14 @@ def get_config(config_path=None):
     return config
 
 
-def send_to_influx(stats, config):
-    """ Send the stats to InfluxDB """
-    logging.info('Sending stats to InfluxDB (%s:%s)', config['influx_host'], config['influx_port'])
-
-    from influxdb import InfluxDBClient
-    from influxdb.exceptions import InfluxDBClientError, InfluxDBServerError
-
-    influx_client = InfluxDBClient(
-        config['influx_host'],
-        config['influx_port'],
-        config['influx_username'],
-        config['influx_password'],
-        config['influx_database'],
-        config['influx_use_ssl'],
-        config['influx_verify_ssl'],
-    )
-
-    series = []
+def build_stats_points(stats):
+    """ Build InfluxDB-style points for one poll's downstream/upstream stats.
+        Shared by the InfluxDB writer and the file writer.
+    """
     current_time = datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    series = []
 
     for stats_down in stats['downstream']:
-
         series.append({
             'measurement': 'downstream_statistics',
             'time': current_time,
@@ -237,6 +229,84 @@ def send_to_influx(stats, config):
                 'channel_id': int(stats_up['channel_id'])
             }
         })
+
+    return series
+
+
+def build_event_points(events):
+    """ Build InfluxDB-style points for modem event-log entries.
+        Shared by the InfluxDB writer and the file writer.
+    """
+    series = []
+    for event in events:
+        try:
+            event_time = datetime.strptime(event['first_time'], '%Y-%m-%d, %H:%M:%S')
+            timestamp = event_time.strftime('%Y-%m-%dT%H:%M:%SZ')
+        except (ValueError, KeyError):
+            # Fall back to write-time if the modem's timestamp can't be parsed.
+            timestamp = datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        series.append({
+            'measurement': 'docsis_events',
+            'time': timestamp,
+            'fields': {
+                'count': int(event['counts']) if event.get('counts', '').isdigit() else 1,
+                'description': event.get('text', ''),
+            },
+            'tags': {
+                'level': event.get('level_name') or 'Unknown',
+                'priority': event.get('priority') or '',
+                'event_id': event.get('event_id') or '',
+            }
+        })
+    return series
+
+
+def send_to_file(stats, config):
+    """ Append this poll's stats to config['file_path'] as JSON Lines (no InfluxDB
+        needed) -- a simple fallback for running without a time-series database.
+    """
+    write_points_to_file(build_stats_points(stats), config)
+
+
+def send_events_to_file(events, config):
+    """ Append modem event-log entries to config['file_path'] as JSON Lines. """
+    write_points_to_file(build_event_points(events), config)
+
+
+def write_points_to_file(points, config):
+    """ Append InfluxDB-style points to the configured file, one JSON object per line. """
+    path = config['file_path']
+    try:
+        with open(path, 'a') as output:
+            for point in points:
+                output.write(json.dumps(point) + '\n')
+    except OSError as exception:
+        logging.error(exception)
+        logging.error('Failed to write to file %s', path)
+        return
+
+    logging.info('Wrote %s points to %s', len(points), path)
+
+
+def send_to_influx(stats, config):
+    """ Send the stats to InfluxDB """
+    logging.info('Sending stats to InfluxDB (%s:%s)', config['influx_host'], config['influx_port'])
+
+    from influxdb import InfluxDBClient
+    from influxdb.exceptions import InfluxDBClientError, InfluxDBServerError
+
+    influx_client = InfluxDBClient(
+        config['influx_host'],
+        config['influx_port'],
+        config['influx_username'],
+        config['influx_password'],
+        config['influx_database'],
+        config['influx_use_ssl'],
+        config['influx_verify_ssl'],
+    )
+
+    series = build_stats_points(stats)
 
     try:
         influx_client.write_points(series)
@@ -282,28 +352,7 @@ def send_events_to_influx(events, config):
         config['influx_verify_ssl'],
     )
 
-    series = []
-    for event in events:
-        try:
-            event_time = datetime.strptime(event['first_time'], '%Y-%m-%d, %H:%M:%S')
-            timestamp = event_time.strftime('%Y-%m-%dT%H:%M:%SZ')
-        except (ValueError, KeyError):
-            # Fall back to write-time if the modem's timestamp can't be parsed.
-            timestamp = datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
-
-        series.append({
-            'measurement': 'docsis_events',
-            'time': timestamp,
-            'fields': {
-                'count': int(event['counts']) if event.get('counts', '').isdigit() else 1,
-                'description': event.get('text', ''),
-            },
-            'tags': {
-                'level': event.get('level_name') or 'Unknown',
-                'priority': event.get('priority') or '',
-                'event_id': event.get('event_id') or '',
-            }
-        })
+    series = build_event_points(events)
 
     try:
         influx_client.write_points(series)
