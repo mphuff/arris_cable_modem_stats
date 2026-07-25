@@ -1,0 +1,70 @@
+name: modem-monitoring
+
+# Local monitoring stack for the cable-modem scraper: InfluxDB (storage) + Grafana
+# (dashboards).  See docs/local-stack.md for the full spec, including how to run the
+# scraper and why it is recommended to run it on the host rather than as a container.
+
+services:
+  influxdb:
+    image: influxdb:1.8            # 1.x -- matches the pinned influxdb==5.3.1 python client
+    container_name: influxdb
+    ports:
+      - "8086:8086"               # published so a host-side scraper can reach it at localhost:8086
+    environment:
+      - INFLUXDB_DB=${INFLUXDB_DB:-cable_modem_stats}
+    volumes:
+      - influxdb-data:/var/lib/influxdb
+    networks:
+      - modemnet
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "influx", "-execute", "SHOW DATABASES"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: grafana/grafana-oss
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:-admin}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning   # auto-adds the InfluxDB datasource
+    networks:
+      - modemnet
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # OPTIONAL: run the scraper as a container too.  Only works if the container can
+  # reach the modem at 192.168.100.1 -- on Docker Desktop for Mac that is not
+  # guaranteed (see docs/local-stack.md).  Test first:
+  #   docker run --rm curlimages/curl -sS -m 5 http://192.168.100.1/GenieLogin.asp | head -c 200
+  # Then uncomment and set MODEM_PASSWORD in your .env.
+  #
+  # arris-stats:
+  #   build: .
+  #   container_name: arris-stats
+  #   environment:
+  #     - modem_model=cm1000
+  #     - modem_url=http://192.168.100.1/DocsisStatus.asp
+  #     - modem_auth_required=True
+  #     - modem_password=${MODEM_PASSWORD}
+  #     - poll_event_log=True
+  #     - influx_host=influxdb        # service name, NOT localhost, from inside Compose
+  #   networks: [modemnet]
+  #   depends_on:
+  #     influxdb:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+
+networks:
+  modemnet:
+
+volumes:
+  influxdb-data:
+  grafana-data:

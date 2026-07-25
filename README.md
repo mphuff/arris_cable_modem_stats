@@ -73,6 +73,10 @@ Run in a Docker container with:
 
 Note that the same parameters from config.ini can be set as ENV variables, ENV overrides config.ini.
 
+## Local monitoring stack (InfluxDB + Grafana)
+
+For a full local setup on a Mac — the scraper plus InfluxDB and Grafana via Docker Compose, how to keep it all running across reboots, the home-network-vs-Docker-network gotcha, and how to split InfluxDB or Grafana onto another host later — see [docs/local-stack.md](docs/local-stack.md).  A ready-to-use [`docker-compose.yml`](docker-compose.yml) (InfluxDB + Grafana, with the Grafana datasource auto-provisioned) is included.
+
 ## Config Settings
 Config settings can be provided by the config.ini file, or set as ENV variables.  ENV variables override config.ini.
 
