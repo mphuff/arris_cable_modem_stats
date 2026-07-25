@@ -100,10 +100,16 @@ launchctl enable  gui/$(id -u)/com.arris-stats
 launchctl bootout gui/$(id -u)/com.arris-stats
 ```
 
-`KeepAlive` restarts the process if it dies. Combined with `exit_on_auth_error` /
-`exit_on_html_error` in the config, a bad modem session makes the script exit, launchd
-relaunches it, and it logs in fresh — the same "restart for a clean session" pattern
-the README describes for Docker. `sleep_before_exit = True` throttles the churn.
+`KeepAlive` restarts the process if it dies. The scraper also re-authenticates in
+place on an expired modem session, so it self-heals without needing a restart.
+
+**Login vs. boot:** the LaunchAgent above starts at **login** (fine if the Mac
+auto-logs-in or stays logged in). For a dedicated headless "monitor Mac" that should
+start the scraper at **boot, before any login**, use the LaunchDaemon template
+[`deploy/com.arris-stats.daemon.plist`](../deploy/com.arris-stats.daemon.plist) instead
+(installed to `/Library/LaunchDaemons`, runs as a service, drops to your user via
+`UserName`). Install **one** of the two, not both — the setup steps are in the file's
+header comment.
 
 **Verify all three:**
 

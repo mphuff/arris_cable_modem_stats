@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS launchd DAEMON to run the scraper at system BOOT (before/without a login),
+  as a background service. Use this instead of the LaunchAgent (com.arris-stats.plist)
+  on a dedicated "monitor Mac"; use the Agent if you just want it to start at login.
+  Install ONE of the two, not both.
+
+  Setup:
+    1. Replace /ABSOLUTE/PATH/TO/arris_cable_modem_stats with your clone path and
+       REPLACE_WITH_USERNAME with the account that owns it (e.g. `whoami`).
+    2. sudo cp deploy/com.arris-stats.daemon.plist /Library/LaunchDaemons/com.arris-stats.plist
+    3. sudo chown root:wheel /Library/LaunchDaemons/com.arris-stats.plist
+       sudo chmod 644        /Library/LaunchDaemons/com.arris-stats.plist   (launchd refuses group/world-writable plists)
+    4. sudo launchctl bootstrap system /Library/LaunchDaemons/com.arris-stats.plist
+       sudo launchctl enable   system/com.arris-stats
+    Start now / restart anytime:
+       sudo launchctl kickstart -k system/com.arris-stats
+    Stop / remove:
+       sudo launchctl bootout system/com.arris-stats
+
+  UserName drops the service from root to your account so the venv, config, and log
+  paths under your home resolve with the right permissions. The network (and the LAN
+  route to the modem) is up at boot regardless of login; KeepAlive restarts the
+  process if it exits.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.arris-stats</string>
+    <key>UserName</key>
+    <string>REPLACE_WITH_USERNAME</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/venv/bin/python3</string>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/arris_stats.py</string>
+        <string>--config</string>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/config.ini</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/arris-stats.log</string>
+    <key>StandardErrorPath</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/arris-stats.err.log</string>
+</dict>
+</plist>
