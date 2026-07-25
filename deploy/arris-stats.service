@@ -1,0 +1,48 @@
+# systemd service to run the cable-modem stats scraper on Linux (e.g. Linux Mint /
+# Ubuntu). Starts at boot without a login, restarts on failure, and logs to the
+# journal. This is the Linux equivalent of the macOS launchd files in this folder.
+#
+# Setup:
+#   1. Make sure the venv + deps exist on the box:
+#        sudo apt install python3-venv python3-pip
+#        cd /path/to/arris_cable_modem_stats
+#        python3 -m venv venv && . venv/bin/activate
+#        pip install -r src/requirements.txt        # if the old pins fail on your Python:
+#        # pip install requests beautifulsoup4 influxdb
+#   2. Edit src/config.ini (modem_model=cm1000, modem_url, modem_password,
+#      influx_host=localhost, sleep_interval, heartbeat_url, ...).
+#   3. Install the unit (replace the two placeholders first):
+#        sudo cp deploy/arris-stats.service /etc/systemd/system/arris-stats.service
+#        sudo sed -i \
+#          -e "s#/ABSOLUTE/PATH/TO/arris_cable_modem_stats#$PWD#g" \
+#          -e "s#REPLACE_WITH_USERNAME#$USER#g" \
+#          /etc/systemd/system/arris-stats.service
+#        sudo systemctl daemon-reload
+#        sudo systemctl enable --now arris-stats.service
+#
+#   Status / logs:   systemctl status arris-stats   |   journalctl -u arris-stats -f
+#   Restart anytime: sudo systemctl restart arris-stats
+#   Stop / disable:  sudo systemctl disable --now arris-stats
+
+[Unit]
+Description=Arris/Netgear cable modem stats scraper
+Documentation=https://github.com/mphuff/arris_cable_modem_stats
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=REPLACE_WITH_USERNAME
+Group=REPLACE_WITH_USERNAME
+WorkingDirectory=/ABSOLUTE/PATH/TO/arris_cable_modem_stats
+ExecStart=/ABSOLUTE/PATH/TO/arris_cable_modem_stats/venv/bin/python3 /ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/arris_stats.py --config /ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/config.ini
+Restart=always
+RestartSec=10
+SyslogIdentifier=arris-stats
+
+# Optional light hardening (safe with a venv under /home). Uncomment if you like:
+# NoNewPrivileges=true
+# PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
