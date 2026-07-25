@@ -8,6 +8,7 @@ apiVersion: 1
 # docs/local-stack.md, "Carveout B").
 datasources:
   - name: InfluxDB
+    uid: influxdb                 # fixed uid so provisioned dashboards can reference it
     type: influxdb
     access: proxy
     url: http://influxdb:8086
