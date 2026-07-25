@@ -278,20 +278,26 @@ class TestArrisStats(unittest.TestCase):
         self.assertIsNone(arris_stats.send_heartbeat({'heartbeat_url': ''}))
 
     def test_config_file(self):
-        """ Ensure the config file as the same hard coded defaults as default_config """
+        """ Ensure config.ini.example lists exactly the same keys as default_config.
 
+            config.ini.example is a filled-in template (real modem_url, modem_model,
+            sleep_interval, a modem_password placeholder, etc.), so its VALUES may
+            legitimately differ from the code defaults -- we only guard against the set
+            of settings drifting out of sync when a key is added or removed.
+        """
         default_config = self.default_config.copy()
-        path = 'src/config.ini'
+        path = 'src/config.ini.example'
         with open(path, "r") as configfile:
             config_contents = configfile.read().splitlines()
         for line in config_contents:
-            param = line.split(' = ')[0]
-            value = line.split(' = ')[1]
-            self.assertEqual(str(default_config[param]), value)  # Param is in config file but not default_config, or default values do not match
+            if not line.strip() or line.strip().startswith('#'):
+                continue
+            param = line.split('=')[0].strip()
+            self.assertIn(param, default_config)  # key in the example must exist in default_config
             del default_config[param]  # Delete it once found so we can identify missing params
 
         empty_dict = {}
-        self.assertEqual(default_config, empty_dict)  # default_config should be empty, if not then the Dockerfile is missing params
+        self.assertEqual(default_config, empty_dict)  # every default_config key must appear in the example
 
 
 if __name__ == '__main__':

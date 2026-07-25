@@ -28,6 +28,12 @@ ENV arris_stats_debug=False \
 ADD src/ /src
 WORKDIR /src
 
+# The real config.ini is git-ignored (kept local, with secrets), so seed the image
+# from the tracked template.  Every setting is also an ENV default above, and ENV
+# overrides config.ini at runtime, so this just gives --config a file to read; mount
+# your own with -v $PWD/src/config.ini:/src/config.ini to override.
+RUN cp config.ini.example config.ini
+
 RUN pip install -r requirements.txt
 
 CMD ["python3","arris_stats.py","--config","config.ini"]

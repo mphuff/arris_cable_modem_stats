@@ -104,19 +104,25 @@ placeholder data and are deliberately ignored.
 
 ## Config consistency — important
 
-`get_config()`'s `default_config` dict is the single source of truth, and the
-test suite enforces that the **same keys and default values** appear in three
-places, all of which must be updated together when you add or change a setting:
+`get_config()`'s `default_config` dict is the single source of truth. The real
+`src/config.ini` (and `.env`) are git-ignored and kept local with secrets; the repo
+tracks templates instead (`src/config.ini.example`, `.env.example`). When you add or
+change a setting, update all of:
 
 1. `default_config` in `src/arris_stats.py`
-2. `src/config.ini`
-3. the `ENV` block in `Dockerfile`
+2. `src/config.ini.example` (add the **key**; its value is a filled-in template and
+   may differ from the code default)
+3. the `ENV` block in `Dockerfile` (key **and** value must match `default_config`)
+4. the `default_config` copy in `tests/test_arris_stats.py` (used by `test_get_config`)
 
-(`tests/test_arris_stats.py` also keeps its own copy of `default_config` for
-`test_get_config`.) `test_config_file` and `test_dockerfile` will fail if any of
-these drift. Prefer reusing the existing generic keys (`modem_url`,
-`modem_auth_required`, `modem_username`, `modem_password`, `modem_model`, …)
-over adding new ones, so a new modem needs no config-schema change.
+`test_config_file` checks that `config.ini.example` has exactly the same **keys** as
+`default_config` (values may differ — it's a template); `test_dockerfile` checks the
+Dockerfile `ENV` block matches `default_config` **key and value**. Either fails on
+drift. The Docker image copies `config.ini.example` → `config.ini` at build so
+`--config config.ini` works (ENV still overrides at runtime). Prefer reusing the
+existing generic keys (`modem_url`, `modem_auth_required`, `modem_username`,
+`modem_password`, `modem_model`, …) over adding new ones, so a new modem needs no
+config-schema change.
 
 ## Adding a new modem model
 
