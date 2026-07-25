@@ -75,6 +75,17 @@ def main():
 
         # Get the HTML from the modem
         html = modem.get_html(config, credential)
+
+        # A login-token modem returning no HTML almost always means its session
+        # expired (the CM1000 hands back a redirect stub).  Re-authenticate once in
+        # place and retry before treating it as an error, so a routine session timeout
+        # neither drops a sample nor (with exit_on_html_error) kills the process.
+        if not html and credential and config['modem_auth_required'] and modem.USES_LOGIN_TOKEN:
+            logging.info('No HTML with the current session; re-authenticating and retrying')
+            credential = modem.login(config)
+            if credential:
+                html = modem.get_html(config, credential)
+
         if not html:
             if config['exit_on_html_error']:
                 error_exit('No HTML obtained from modem.  Exiting since exit_on_html_error is True', config)
@@ -111,6 +122,9 @@ def main():
             elif events and destination == 'file':
                 send_events_to_file(events, config)
 
+        # This poll cycle completed successfully; let the heartbeat monitor know.
+        send_heartbeat(config)
+
 
 def get_args():
     """ Get argparser args """
@@ -144,6 +158,7 @@ def get_config(config_path=None):
         'exit_on_html_error': True,
         'clear_auth_token_on_html_error': True,
         'sleep_before_exit': True,
+        'heartbeat_url': None,
 
         # Influx
         'influx_host': 'localhost',
@@ -287,6 +302,25 @@ def write_points_to_file(points, config):
         return
 
     logging.info('Wrote %s points to %s', len(points), path)
+
+
+def send_heartbeat(config):
+    """ Ping an external heartbeat / dead-man's-switch URL (e.g. Healthchecks.io) after a
+        successful poll.  If the scraper dies or hangs, the pings stop and that service
+        alerts you.  Any failure here is logged and ignored so an unreachable heartbeat
+        URL never disrupts the scrape loop.
+    """
+    url = config['heartbeat_url']
+    if not url:
+        return
+
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            response.read()
+        logging.debug('Heartbeat sent to %s', url)
+    except Exception as exception:  # pylint: disable=broad-except
+        logging.warning('Heartbeat ping to %s failed: %s', url, exception)
 
 
 def send_to_influx(stats, config):

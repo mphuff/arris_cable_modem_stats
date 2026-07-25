@@ -15,6 +15,7 @@ ENV arris_stats_debug=False \
   exit_on_html_error=True \
   clear_auth_token_on_html_error=True \
   sleep_before_exit=True \
+  heartbeat_url=None \
   influx_host=localhost \
   influx_database=cable_modem_stats \
   influx_port=8086 \

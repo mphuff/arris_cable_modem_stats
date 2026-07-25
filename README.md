@@ -104,6 +104,8 @@ Config settings can be provided by the config.ini file, or set as ENV variables.
     - This is useful if you don't want to exit, but do want to get a new session if/when getting the stats fails
 - sleep_before_exit = True
     - If you want to sleep before exiting on errors, useful for Docker container when you have restart = always
+- heartbeat_url = None
+    - Optional. If set, the scraper pings this URL after every successful poll — point it at a dead-man's-switch service (e.g. [Healthchecks.io](https://healthchecks.io)) to be alerted when the monitor stops running.  See "Heartbeat monitoring" below.
 - influx_host = localhost
 - influx_port = 8086
 - influx_database = cable_modem_stats
@@ -122,6 +124,24 @@ You can enable debug logs in three ways:
     - ```pipenv run python3 sb8200_stats.py --debug --config config.ini```
 2. Set ENV variable ```arris_stats_debug = true```
 3. Set config.ini ```arris_stats_debug = true```
+
+## Heartbeat monitoring (know when the monitor dies)
+
+The scraper runs on a machine on your LAN (it has to reach the modem), so if that box reboots, loses power, or the process dies, your graphs just quietly stop. Set `heartbeat_url` to a dead-man's-switch endpoint and the scraper pings it after every successful poll; if the pings stop, that service alerts you.
+
+The easiest option is the free tier of [Healthchecks.io](https://healthchecks.io):
+
+1. Create a check and copy its ping URL (looks like `https://hc-ping.com/<uuid>`).
+2. Set the check's **period** to just above your `sleep_interval` (e.g. period 1 min for `sleep_interval = 60`) and a **grace** of a few minutes so a single slow/missed poll doesn't false-alarm.
+3. Add its email / SMS / push integrations.
+4. In `config.ini`:
+
+```
+heartbeat_url = https://hc-ping.com/your-uuid-here
+sleep_interval = 60
+```
+
+The ping fires once per completed poll cycle (modem scraped + parsed). The same URL works with an AWS API Gateway → Lambda → SNS setup if you'd rather stay AWS-native; only the URL changes.
 
 ## No InfluxDB? Dump to a file
 

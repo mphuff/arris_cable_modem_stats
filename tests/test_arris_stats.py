@@ -28,6 +28,7 @@ class TestArrisStats(unittest.TestCase):
         'exit_on_html_error': True,
         'clear_auth_token_on_html_error': True,
         'sleep_before_exit': True,
+        'heartbeat_url': None,
 
         # Influx
         'influx_host': 'localhost',
@@ -269,6 +270,12 @@ class TestArrisStats(unittest.TestCase):
         self.assertEqual(down['tags']['channel_id'], 20)
         self.assertEqual(down['fields']['power'], -2.4)
         self.assertEqual(down['fields']['frequency'], 501000000)
+
+    def test_send_heartbeat_disabled(self):
+        """ send_heartbeat is a no-op (no network) when heartbeat_url is unset """
+        # Should simply return without raising; None means the feature is off.
+        self.assertIsNone(arris_stats.send_heartbeat({'heartbeat_url': None}))
+        self.assertIsNone(arris_stats.send_heartbeat({'heartbeat_url': ''}))
 
     def test_config_file(self):
         """ Ensure the config file as the same hard coded defaults as default_config """
