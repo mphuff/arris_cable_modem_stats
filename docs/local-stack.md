@@ -111,6 +111,14 @@ start the scraper at **boot, before any login**, use the LaunchDaemon template
 `UserName`). Install **one** of the two, not both — the setup steps are in the file's
 header comment.
 
+**On Linux** (e.g. Linux Mint / Ubuntu), use systemd instead of launchd:
+[`deploy/arris-stats.service`](../deploy/arris-stats.service) is a system service that
+starts at boot, restarts on failure, and logs to the journal (`journalctl -u
+arris-stats -f`). Setup steps are in the unit file's header comment. Docker Compose
+for InfluxDB + Grafana works the same on Linux; and because Linux Docker has native
+networking (no VM), a container there *can* reach the modem — but running the scraper
+under systemd is still the simplest, and keeps the modem read on the host network.
+
 **Verify all three:**
 
 ```bash
