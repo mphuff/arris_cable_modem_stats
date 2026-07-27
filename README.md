@@ -101,3 +101,56 @@ There are two Grafana examples.  The first only relies on the Python script from
 - Import [grafana/internet_uptime.json](grafana/internet_uptime.json) into Grafana
 
 ![Internet Uptime](readme/internet_uptime.png)
+
+## GoDaddy Dynamic DNS (keep a DNS record pointed at your home IP)
+
+The Arris SB8200 is a bridge modem and its status page does not expose your public WAN IP, so it can't be scraped for this.  Instead, `src/godaddy_ddns.py` discovers your public IP by querying an external "what's my IP" echo service, then keeps a specific GoDaddy DNS record in sync with it.  It's a standalone companion to `arris_stats.py` and follows the same config.ini / ENV pattern, so you can run it on the same box (e.g. once an hour) to keep a reliable DNS name pointed at your home network.
+
+It only writes to GoDaddy when your IP has actually changed (it reads the current record value first and compares), so it's safe to run frequently.
+
+### GoDaddy API keys
+
+GoDaddy exposes a Domains API.  Create a Production API key + secret at [developer.godaddy.com/keys](https://developer.godaddy.com/keys).  (GoDaddy formerly required 10+ domains or a Discount Domain Club membership to use this API; that threshold has since been lowered so a single-domain account works.)  The script authenticates with the `Authorization: sso-key <key>:<secret>` header.
+
+### Run Locally
+
+Uses the same virtualenv / dependencies as `arris_stats.py` (only `requests` is needed).
+
+- Edit `src/godaddy_ddns_config.ini` and set at least:
+    - `godaddy_api_key`
+    - `godaddy_api_secret`
+    - `godaddy_domain` (e.g. `example.com`)
+    - `godaddy_record_name` (e.g. `home`, or `@` for the root domain)
+- Run it:
+    - ```python3 godaddy_ddns.py --config godaddy_ddns_config.ini```
+
+### Docker
+
+    docker build -t godaddy_ddns -f Dockerfile.godaddy_ddns .
+    docker run -e godaddy_api_key=... -e godaddy_api_secret=... -e godaddy_domain=example.com -e godaddy_record_name=home godaddy_ddns
+
+As with `arris_stats.py`, any config.ini setting can be provided as an ENV variable, and ENV overrides config.ini.
+
+### GoDaddy DDNS Config Settings
+
+- godaddy_ddns_debug = False
+    - enables debug logs
+- sleep_interval = 3600
+    - how often to check, in seconds (default is once per hour)
+- ip_lookup_urls = https://api.ipify.org,https://checkip.amazonaws.com,https://ifconfig.me/ip
+    - comma separated list of services that return your public IP as plain text, tried in order until one works
+- ip_lookup_timeout = 10
+- godaddy_api_url = https://api.godaddy.com
+- godaddy_api_key = None
+- godaddy_api_secret = None
+- godaddy_domain = None
+    - the domain to update, e.g. example.com
+- godaddy_record_name = @
+    - the record/host to update, e.g. home, or @ for the root domain
+- godaddy_record_type = A
+- godaddy_record_ttl = 3600
+- godaddy_api_timeout = 15
+- exit_on_error = False
+    - if True, any error will cause an exit (useful when running in a Docker container with restart = always to retry)
+- sleep_before_exit = True
+    - if you want to sleep before exiting on errors, useful for Docker containers

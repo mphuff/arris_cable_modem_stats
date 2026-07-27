@@ -1,0 +1,24 @@
+FROM python:3.8-alpine
+
+ENV godaddy_ddns_debug=False \
+  sleep_interval=3600 \
+  ip_lookup_urls=https://api.ipify.org,https://checkip.amazonaws.com,https://ifconfig.me/ip \
+  ip_lookup_timeout=10 \
+  godaddy_api_url=https://api.godaddy.com \
+  godaddy_api_key=None \
+  godaddy_api_secret=None \
+  godaddy_domain=None \
+  godaddy_record_name=@ \
+  godaddy_record_type=A \
+  godaddy_record_ttl=3600 \
+  godaddy_api_timeout=15 \
+  exit_on_error=False \
+  sleep_before_exit=True
+
+
+ADD src/ /src
+WORKDIR /src
+
+RUN pip install -r requirements.txt
+
+CMD ["python3","godaddy_ddns.py","--config","godaddy_ddns_config.ini"]
