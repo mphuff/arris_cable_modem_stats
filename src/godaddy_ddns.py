@@ -108,6 +108,11 @@ def get_config(config_path=None):
 
         # GoDaddy Domains API
         'godaddy_api_url': 'https://api.godaddy.com',
+        # Preferred: a Personal Access Token (PAT) from developer.godaddy.com,
+        # sent as an "Authorization: Bearer <token>" header.
+        'godaddy_api_token': None,
+        # Legacy fallback: an sso-key API key/secret pair.  Only used if
+        # godaddy_api_token is not set.
         'godaddy_api_key': None,
         'godaddy_api_secret': None,
         'godaddy_domain': None,          # e.g. example.com
@@ -161,10 +166,14 @@ def get_config(config_path=None):
 
 def validate_config(config):
     """ Make sure we have the settings we can't run without """
-    required = ['godaddy_api_key', 'godaddy_api_secret', 'godaddy_domain']
-    missing = [param for param in required if not config[param]]
-    if missing:
-        error_exit('Missing required config parameter(s): %s' % ', '.join(missing), config, sleep=False)
+    if not config['godaddy_domain']:
+        error_exit('Missing required config parameter: godaddy_domain', config, sleep=False)
+
+    has_token = bool(config['godaddy_api_token'])
+    has_keypair = bool(config['godaddy_api_key']) and bool(config['godaddy_api_secret'])
+    if not has_token and not has_keypair:
+        error_exit('Missing GoDaddy credentials: set godaddy_api_token (a Personal Access Token), '
+                   'or both godaddy_api_key and godaddy_api_secret', config, sleep=False)
 
 
 def build_fqdn(config):
@@ -206,9 +215,15 @@ def get_public_ip(config):
 
 
 def godaddy_headers(config):
-    """ Auth + content headers for the GoDaddy API """
+    """ Auth + content headers for the GoDaddy API.
+        Prefer a Personal Access Token (Bearer) if provided; otherwise fall
+        back to a legacy sso-key API key/secret pair.
+    """
     headers = dict(HEADERS)
-    headers['Authorization'] = 'sso-key %s:%s' % (config['godaddy_api_key'], config['godaddy_api_secret'])
+    if config['godaddy_api_token']:
+        headers['Authorization'] = 'Bearer %s' % config['godaddy_api_token']
+    else:
+        headers['Authorization'] = 'sso-key %s:%s' % (config['godaddy_api_key'], config['godaddy_api_secret'])
     headers['Content-Type'] = 'application/json'
     headers['Accept'] = 'application/json'
     return headers

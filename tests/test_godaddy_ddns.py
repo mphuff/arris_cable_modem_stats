@@ -14,6 +14,7 @@ class TestGoDaddyDDNS(unittest.TestCase):
         'ip_lookup_urls': 'https://api.ipify.org,https://checkip.amazonaws.com,https://ifconfig.me/ip',
         'ip_lookup_timeout': 10,
         'godaddy_api_url': 'https://api.godaddy.com',
+        'godaddy_api_token': None,
         'godaddy_api_key': None,
         'godaddy_api_secret': None,
         'godaddy_domain': None,
@@ -127,6 +128,51 @@ class TestGoDaddyDDNS(unittest.TestCase):
             godaddy_ddns.godaddy_record_url(config),
             'https://api.godaddy.com/v1/domains/example.com/records/A/home',
         )
+
+
+    def test_godaddy_headers_auth(self):
+        """ Prefer a PAT (Bearer), fall back to sso-key key/secret """
+        # Personal access token -> Bearer
+        config = self.default_config.copy()
+        config['godaddy_api_token'] = 'my_pat_token'
+        config['godaddy_api_key'] = 'key'
+        config['godaddy_api_secret'] = 'secret'
+        headers = godaddy_ddns.godaddy_headers(config)
+        self.assertEqual(headers['Authorization'], 'Bearer my_pat_token')
+
+        # No token, key + secret -> sso-key
+        config = self.default_config.copy()
+        config['godaddy_api_key'] = 'key'
+        config['godaddy_api_secret'] = 'secret'
+        headers = godaddy_ddns.godaddy_headers(config)
+        self.assertEqual(headers['Authorization'], 'sso-key key:secret')
+
+    def test_validate_config(self):
+        """ A PAT alone, or a key + secret pair, is sufficient; domain is required """
+        # Token alone is enough
+        config = self.default_config.copy()
+        config['godaddy_domain'] = 'example.com'
+        config['godaddy_api_token'] = 'my_pat_token'
+        godaddy_ddns.validate_config(config)  # should not raise/exit
+
+        # key + secret is enough
+        config = self.default_config.copy()
+        config['godaddy_domain'] = 'example.com'
+        config['godaddy_api_key'] = 'key'
+        config['godaddy_api_secret'] = 'secret'
+        godaddy_ddns.validate_config(config)  # should not raise/exit
+
+        # No credentials at all -> exit
+        config = self.default_config.copy()
+        config['godaddy_domain'] = 'example.com'
+        with self.assertRaises(SystemExit):
+            godaddy_ddns.validate_config(config)
+
+        # No domain -> exit
+        config = self.default_config.copy()
+        config['godaddy_api_token'] = 'my_pat_token'
+        with self.assertRaises(SystemExit):
+            godaddy_ddns.validate_config(config)
 
 
 if __name__ == '__main__':

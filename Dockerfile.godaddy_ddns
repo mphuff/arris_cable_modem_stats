@@ -5,6 +5,7 @@ ENV godaddy_ddns_debug=False \
   ip_lookup_urls=https://api.ipify.org,https://checkip.amazonaws.com,https://ifconfig.me/ip \
   ip_lookup_timeout=10 \
   godaddy_api_url=https://api.godaddy.com \
+  godaddy_api_token=None \
   godaddy_api_key=None \
   godaddy_api_secret=None \
   godaddy_domain=None \

@@ -108,17 +108,21 @@ The Arris SB8200 is a bridge modem and its status page does not expose your publ
 
 It only writes to GoDaddy when your IP has actually changed (it reads the current record value first and compares), so it's safe to run frequently.
 
-### GoDaddy API keys
+### GoDaddy credentials
 
-GoDaddy exposes a Domains API.  Create a Production API key + secret at [developer.godaddy.com/keys](https://developer.godaddy.com/keys).  (GoDaddy formerly required 10+ domains or a Discount Domain Club membership to use this API; that threshold has since been lowered so a single-domain account works.)  The script authenticates with the `Authorization: sso-key <key>:<secret>` header.
+GoDaddy exposes a Domains API.  There are two ways to authenticate, and the script supports both:
+
+1. **Personal Access Token (PAT) — recommended.**  Create one at [developer.godaddy.com/en/personal-access-token](https://developer.godaddy.com/en/personal-access-token).  A PAT is a single scoped token that can be given an expiry and revoked independently.  Put it in `godaddy_api_token`; the script sends it as an `Authorization: Bearer <token>` header.  Make sure the token has DNS read + write scope.
+2. **Legacy sso-key key/secret.**  Older accounts may have a key + secret pair (from the classic keys page).  Set `godaddy_api_key` and `godaddy_api_secret` instead and the script sends an `Authorization: sso-key <key>:<secret>` header.  This is only used if `godaddy_api_token` is not set, and GoDaddy has this method slated for deprecation, so prefer a PAT.
+
+(GoDaddy formerly required 10+ domains or a Discount Domain Club membership to use this API; that threshold has since been lowered so a single-domain account works.)
 
 ### Run Locally
 
 Uses the same virtualenv / dependencies as `arris_stats.py` (only `requests` is needed).
 
 - Edit `src/godaddy_ddns_config.ini` and set at least:
-    - `godaddy_api_key`
-    - `godaddy_api_secret`
+    - `godaddy_api_token` (your Personal Access Token) — or, if using legacy auth, both `godaddy_api_key` and `godaddy_api_secret`
     - `godaddy_domain` (e.g. `example.com`)
     - `godaddy_record_name` (e.g. `home`, or `@` for the root domain)
 - Run it:
@@ -127,7 +131,7 @@ Uses the same virtualenv / dependencies as `arris_stats.py` (only `requests` is 
 ### Docker
 
     docker build -t godaddy_ddns -f Dockerfile.godaddy_ddns .
-    docker run -e godaddy_api_key=... -e godaddy_api_secret=... -e godaddy_domain=example.com -e godaddy_record_name=home godaddy_ddns
+    docker run -e godaddy_api_token=... -e godaddy_domain=example.com -e godaddy_record_name=home godaddy_ddns
 
 As with `arris_stats.py`, any config.ini setting can be provided as an ENV variable, and ENV overrides config.ini.
 
@@ -141,8 +145,12 @@ As with `arris_stats.py`, any config.ini setting can be provided as an ENV varia
     - comma separated list of services that return your public IP as plain text, tried in order until one works
 - ip_lookup_timeout = 10
 - godaddy_api_url = https://api.godaddy.com
+- godaddy_api_token = None
+    - a GoDaddy Personal Access Token (recommended); sent as an `Authorization: Bearer` header
 - godaddy_api_key = None
+    - legacy sso-key API key (only used if godaddy_api_token is not set)
 - godaddy_api_secret = None
+    - legacy sso-key API secret (only used if godaddy_api_token is not set)
 - godaddy_domain = None
     - the domain to update, e.g. example.com
 - godaddy_record_name = @
