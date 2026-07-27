@@ -1,0 +1,212 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "datasource": { "type": "influxdb", "uid": "influxdb" },
+        "enable": true,
+        "iconColor": "red",
+        "name": "Modem events",
+        "query": "SELECT \"description\" FROM \"docsis_events\" WHERE $timeFilter AND \"priority\" =~ /^[1-5]$/",
+        "tagsColumn": "level",
+        "textColumn": "description",
+        "titleColumn": "level"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": ["cable-modem", "docsis", "cm1000"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Cable Modem (CM1000v2) DOCSIS",
+  "uid": "cm1000-docsis",
+  "version": 1,
+  "weekStart": "",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Downstream Power (dBmV)",
+      "description": "Per-channel receive power. Healthy DOCSIS 3.0 is roughly -7 to +7 dBmV; OFDM (ch 193/194) runs lower.",
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": -10 },
+              { "color": "red", "value": 8 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["last", "min", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "SELECT mean(\"power\") FROM \"downstream_statistics\" WHERE $timeFilter GROUP BY time($__interval), \"channel_id\" fill(previous)",
+          "rawQuery": true,
+          "resultFormat": "time_series",
+          "alias": "Ch $tag_channel_id"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Downstream SNR / MER (dB)",
+      "description": "Signal-to-noise per channel. QAM256 wants >= ~33 dB; OFDM (ch 193/194) will read lower.",
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["last", "min", "max"] },
+        "tooltip": { "mode": "multi", "sort": "asc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "SELECT mean(\"snr\") FROM \"downstream_statistics\" WHERE $timeFilter GROUP BY time($__interval), \"channel_id\" fill(previous)",
+          "rawQuery": true,
+          "resultFormat": "time_series",
+          "alias": "Ch $tag_channel_id"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Upstream Power (dBmV)",
+      "description": "Per-channel transmit power. Healthy is roughly 35-50 dBmV; sustained > ~50 means the modem is straining.",
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 9 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["last", "min", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "SELECT mean(\"power\") FROM \"upstream_statistics\" WHERE $timeFilter GROUP BY time($__interval), \"channel_id\" fill(previous)",
+          "rawQuery": true,
+          "resultFormat": "time_series",
+          "alias": "Ch $tag_channel_id"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "New Uncorrectable Codewords (per interval)",
+      "description": "Rate of new uncorrectable codewords per channel (derivative of the cumulative counter). Any sustained non-zero line is a channel dropping data.",
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 9 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["last", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "SELECT non_negative_derivative(max(\"uncorrectables\"), 1s) FROM \"downstream_statistics\" WHERE $timeFilter GROUP BY time($__interval), \"channel_id\" fill(null)",
+          "rawQuery": true,
+          "resultFormat": "time_series",
+          "alias": "Ch $tag_channel_id"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Event Log (Warning and above)",
+      "description": "DOCSIS events from docsis_events (priority 1-5). T3 timeouts / re-registrations show up here.",
+      "datasource": { "type": "influxdb", "uid": "influxdb" },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 18 },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "Time", "desc": true }] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "influxdb" },
+          "query": "SELECT \"level\", \"description\", \"count\" FROM \"docsis_events\" WHERE $timeFilter AND \"priority\" =~ /^[1-5]$/",
+          "rawQuery": true,
+          "resultFormat": "table"
+        }
+      ]
+    }
+  ]
+}

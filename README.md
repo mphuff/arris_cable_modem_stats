@@ -36,6 +36,15 @@ The CM1000 writes to the same InfluxDB measurements (`downstream_statistics` / `
 >
 > Netgear firmware revisions vary in how `DocsisStatus.asp` is laid out.  If you get "Failed to get any downstream/upstream stats" errors, run with `--debug` to log the parsed channel lists, and open an issue with a copy of your modem's page source so the parser can be adjusted.
 
+### CM1000 Event Log (optional)
+
+The CM1000 also exposes a DOCSIS event log at `http://192.168.100.1/EventLog.asp` (T3 timeouts, re-registrations, CM-STATUS messages, etc.).  Set `poll_event_log = True` to have the script scrape it each interval and write the entries to a separate `docsis_events` InfluxDB measurement, which you can overlay as annotations in Grafana to correlate events with downstream power/SNR dips.
+
+- `poll_event_log = False`
+    - When `True` (and the modem supports it — currently `cm1000`), each poll also fetches the event log and writes `docsis_events` points (tags: `level`, `priority`, `event_id`; fields: `count`, `description`).
+
+Each event is timestamped with the modem's own "first seen" time, so re-polling overwrites the same point instead of duplicating.  Note the CM1000 reports times in its **local** clock — if that isn't UTC, the events will be offset from the channel-stats points; set the modem's time zone (or account for the offset in Grafana) if you need them to line up exactly.
+
 ## Run Locally
 
 - Install Python 3.8.x or later
@@ -64,13 +73,19 @@ Run in a Docker container with:
 
 Note that the same parameters from config.ini can be set as ENV variables, ENV overrides config.ini.
 
+## Local monitoring stack (InfluxDB + Grafana)
+
+For a full local setup on a Mac — the scraper plus InfluxDB and Grafana via Docker Compose, how to keep it all running across reboots, the home-network-vs-Docker-network gotcha, and how to split InfluxDB or Grafana onto another host later — see [docs/local-stack.md](docs/local-stack.md).  A ready-to-use [`docker-compose.yml`](docker-compose.yml) (InfluxDB + Grafana, with the Grafana datasource auto-provisioned) is included.
+
 ## Config Settings
 Config settings can be provided by the config.ini file, or set as ENV variables.  ENV variables override config.ini.
 
 - arris_stats_debug = False
     - enables debug logs
 - destination = influxdb
-    - influxdb is the only valid option at this time
+    - `influxdb` or `file`.  Use `file` to dump each poll's data as JSON Lines (see below) when you don't have InfluxDB set up.
+- file_path = modem_stats.jsonl
+    - Output file used when `destination = file` (relative to the working directory unless absolute).
 - sleep_interval = 300
 - modem_url = https://192.168.100.1/cmconnectionstatus.html
 - modem_verify_ssl = False
@@ -79,6 +94,8 @@ Config settings can be provided by the config.ini file, or set as ENV variables.
 - modem_password = None
 - modem_model = sb8200
     - `sb8200` (Arris) and `cm1000` (Netgear CM1000 / CM1000v2) are supported
+- poll_event_log = False
+    - When `True`, also scrape the modem's DOCSIS event log into a `docsis_events` measurement (currently supported by `cm1000`).  See the CM1000 Event Log section below.
 - exit_on_auth_error = True
     - Any auth error will cause an exit, useful when running in a Docker container to get a new session
 - exit_on_html_error = True
@@ -87,6 +104,8 @@ Config settings can be provided by the config.ini file, or set as ENV variables.
     - This is useful if you don't want to exit, but do want to get a new session if/when getting the stats fails
 - sleep_before_exit = True
     - If you want to sleep before exiting on errors, useful for Docker container when you have restart = always
+- heartbeat_url = None
+    - Optional. If set, the scraper pings this URL after every successful poll — point it at a dead-man's-switch service (e.g. [Healthchecks.io](https://healthchecks.io)) to be alerted when the monitor stops running.  See "Heartbeat monitoring" below.
 - influx_host = localhost
 - influx_port = 8086
 - influx_database = cable_modem_stats
@@ -105,6 +124,40 @@ You can enable debug logs in three ways:
     - ```pipenv run python3 sb8200_stats.py --debug --config config.ini```
 2. Set ENV variable ```arris_stats_debug = true```
 3. Set config.ini ```arris_stats_debug = true```
+
+## Heartbeat monitoring (know when the monitor dies)
+
+The scraper runs on a machine on your LAN (it has to reach the modem), so if that box reboots, loses power, or the process dies, your graphs just quietly stop. Set `heartbeat_url` to a dead-man's-switch endpoint and the scraper pings it after every successful poll; if the pings stop, that service alerts you.
+
+The easiest option is the free tier of [Healthchecks.io](https://healthchecks.io):
+
+1. Create a check and copy its ping URL (looks like `https://hc-ping.com/<uuid>`).
+2. Set the check's **period** to just above your `sleep_interval` (e.g. period 1 min for `sleep_interval = 60`) and a **grace** of a few minutes so a single slow/missed poll doesn't false-alarm.
+3. Add its email / SMS / push integrations.
+4. In `config.ini`:
+
+```
+heartbeat_url = https://hc-ping.com/your-uuid-here
+sleep_interval = 60
+```
+
+The ping fires once per completed poll cycle (modem scraped + parsed). The same URL works with an AWS API Gateway → Lambda → SNS setup if you'd rather stay AWS-native; only the URL changes.
+
+## No InfluxDB? Dump to a file
+
+If you just want to try it (or don't have a time-series DB yet), set `destination = file`.  Each poll appends the same points InfluxDB would receive to `file_path` as JSON Lines (one JSON object per line):
+
+```
+destination = file
+file_path = modem_stats.jsonl
+```
+
+```bash
+python3 src/arris_stats.py --config src/config.ini --debug
+tail -f modem_stats.jsonl
+```
+
+Each line looks like `{"measurement": "downstream_statistics", "time": "...", "fields": {...}, "tags": {"channel_id": 20}}`, so it's easy to inspect with `jq` or import later.
 
 ## InfluxDB
 The database will be created automatically if the user has permissions (config.ini defaults to anonymous access).  You can set the database name in config.ini using the [INFLUXDB] database parameter.

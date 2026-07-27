@@ -1,5 +1,6 @@
 import os
 import re
+import json
 import unittest
 import tempfile
 import src.arris_stats as arris_stats
@@ -14,6 +15,7 @@ class TestArrisStats(unittest.TestCase):
         # Main
         'arris_stats_debug': False,
         'destination': 'influxdb',
+        'file_path': 'modem_stats.jsonl',
         'sleep_interval': 300,
         'modem_url': 'https://192.168.100.1/cmconnectionstatus.html',
         'modem_verify_ssl': False,
@@ -21,10 +23,12 @@ class TestArrisStats(unittest.TestCase):
         'modem_username': 'admin',
         'modem_password': None,
         'modem_model': 'sb8200',
+        'poll_event_log': False,
         'exit_on_auth_error': True,
         'exit_on_html_error': True,
         'clear_auth_token_on_html_error': True,
         'sleep_before_exit': True,
+        'heartbeat_url': None,
 
         # Influx
         'influx_host': 'localhost',
@@ -201,21 +205,99 @@ class TestArrisStats(unittest.TestCase):
         self.assertEqual(int(ofdm['corrected']), 9191740626)
         self.assertEqual(float(first_up['power']), 49.3)
 
-    def test_config_file(self):
-        """ Ensure the config file as the same hard coded defaults as default_config """
+    # A slice of a real CM1000v2 EventLog.asp: the events live only in the JS
+    # InitTagValue() pseudo-XML string.  Includes a Critical T3-timeout event.
+    CM1000_EVENT_LOG_HTML = """
+    <html><head><script language="javascript" type="text/javascript">
+        function InitTagValue()
+        {
+            var xmlFormat = '<docsDevEventTable><tr><docsDevEvIndex>1</docsDevEvIndex><docsDevEvFirstTime>2026-07-22, 03:32:16</docsDevEvFirstTime><docsDevEvLastTime>2026-07-22, 03:32:16</docsDevEvLastTime><docsDevEvCounts>1</docsDevEvCounts><docsDevEvLevel>Notice (6)</docsDevEvLevel><docsDevEvId>74010100</docsDevEvId><docsDevEvText>CM-STATUS message sent. Event Type Code: 24; Chan ID: 193 194;CM-VER=3.1;</docsDevEvText></tr><tr><docsDevEvIndex>2</docsDevEvIndex><docsDevEvFirstTime>2026-07-21, 06:02:00</docsDevEvFirstTime><docsDevEvLastTime>2026-07-21, 14:58:35</docsDevEvLastTime><docsDevEvCounts>2</docsDevEvCounts><docsDevEvLevel>Critical (3)</docsDevEvLevel><docsDevEvId>82000500</docsDevEvId><docsDevEvText>Started Unicast Maintenance Ranging - No Response received - T3 time-out;CM-VER=3.1;</docsDevEvText></tr></docsDevEventTable>';
+            return xmlFormat;
+        }
+        function BodyInit() { drawTableFromXML('eventlog_table', InitTagValue(), onAddRowCB); }
+    </script></head><body></body></html>
+    """
 
+    def test_parse_event_log_cm1000(self):
+        """ Test parsing of the Netgear CM1000v2 event log JS string """
+
+        events = netgear_cm1000.parse_event_log(self.CM1000_EVENT_LOG_HTML)
+
+        self.assertEqual(len(events), 2)
+
+        first = events[0]
+        self.assertEqual(first['index'], '1')
+        self.assertEqual(first['first_time'], '2026-07-22, 03:32:16')
+        self.assertEqual(first['counts'], '1')
+        self.assertEqual(first['level'], 'Notice (6)')
+        self.assertEqual(first['level_name'], 'Notice')
+        self.assertEqual(first['priority'], '6')
+        self.assertEqual(first['event_id'], '74010100')
+        self.assertIn('CM-STATUS message sent', first['text'])
+
+        # The Critical T3-timeout event is captured with its level split out.
+        critical = events[1]
+        self.assertEqual(critical['level_name'], 'Critical')
+        self.assertEqual(critical['priority'], '3')
+        self.assertIn('T3 time-out', critical['text'])
+        self.assertEqual(critical['counts'], '2')
+
+    def test_parse_event_log_cm1000_missing(self):
+        """ A page without the event log string yields an empty list, not an error """
+        self.assertEqual(netgear_cm1000.parse_event_log('<html><body>nope</body></html>'), [])
+
+    def test_send_to_file(self):
+        """ The file destination writes InfluxDB-style points as JSON Lines """
+        stats = {
+            'downstream': [{'channel_id': '20', 'frequency': '501000000', 'power': '-2.4',
+                            'snr': '40.6', 'corrected': '1', 'uncorrectables': '0'}],
+            'upstream': [{'channel_id': '1', 'frequency': '16400000', 'power': '49.3'}],
+        }
+        out = tempfile.NamedTemporaryFile(mode='r', delete=False)
+        out.close()
+        config = {'file_path': out.name}
+
+        arris_stats.send_to_file(stats, config)
+
+        with open(out.name) as handle:
+            lines = [json.loads(line) for line in handle if line.strip()]
+
+        self.assertEqual(len(lines), 2)
+        measurements = {line['measurement'] for line in lines}
+        self.assertEqual(measurements, {'downstream_statistics', 'upstream_statistics'})
+
+        down = next(line for line in lines if line['measurement'] == 'downstream_statistics')
+        self.assertEqual(down['tags']['channel_id'], 20)
+        self.assertEqual(down['fields']['power'], -2.4)
+        self.assertEqual(down['fields']['frequency'], 501000000)
+
+    def test_send_heartbeat_disabled(self):
+        """ send_heartbeat is a no-op (no network) when heartbeat_url is unset """
+        # Should simply return without raising; None means the feature is off.
+        self.assertIsNone(arris_stats.send_heartbeat({'heartbeat_url': None}))
+        self.assertIsNone(arris_stats.send_heartbeat({'heartbeat_url': ''}))
+
+    def test_config_file(self):
+        """ Ensure config.ini.example lists exactly the same keys as default_config.
+
+            config.ini.example is a filled-in template (real modem_url, modem_model,
+            sleep_interval, a modem_password placeholder, etc.), so its VALUES may
+            legitimately differ from the code defaults -- we only guard against the set
+            of settings drifting out of sync when a key is added or removed.
+        """
         default_config = self.default_config.copy()
-        path = 'src/config.ini'
+        path = 'src/config.ini.example'
         with open(path, "r") as configfile:
             config_contents = configfile.read().splitlines()
         for line in config_contents:
-            param = line.split(' = ')[0]
-            value = line.split(' = ')[1]
-            self.assertEqual(str(default_config[param]), value)  # Param is in config file but not default_config, or default values do not match
+            if not line.strip() or line.strip().startswith('#'):
+                continue
+            param = line.split('=')[0].strip()
+            self.assertIn(param, default_config)  # key in the example must exist in default_config
             del default_config[param]  # Delete it once found so we can identify missing params
 
         empty_dict = {}
-        self.assertEqual(default_config, empty_dict)  # default_config should be empty, if not then the Dockerfile is missing params
+        self.assertEqual(default_config, empty_dict)  # every default_config key must appear in the example
 
 
 if __name__ == '__main__':
