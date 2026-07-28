@@ -77,18 +77,64 @@ def base_url(config):
 def login(config):
     """ Run the CM1000 form login and return an authenticated requests.Session (used
         as the "credential" the driver hands back to get_html), or None on failure.
+
+        All requests share one Session, so cookies persist and update automatically.
+        That is what makes the "logged in from another device" recovery work: clicking
+        "Yes" only RELEASES the existing admin session and bounces back to the login
+        page -- the modem then lets the *next* login in.  So on that path we log in a
+        second time on the same cookie jar, exactly as a browser does.
     """
     base = base_url(config)
-    login_url = '%s/%s' % (base, LOGIN_PAGE)
-    action_url = '%s/%s' % (base, LOGIN_ACTION)
     verify_ssl = config['modem_verify_ssl']
 
     session = requests.Session()
     session.headers.update(HEADERS)
 
+    resp = _attempt_login(session, base, config, verify_ssl)
+    if resp is None:
+        return None
+
+    # The CM1000 allows only one admin session.  If one is already held (commonly the
+    # modem's own stale pre-outage session, or a browser logged into the modem), the
+    # login returns the interstitial.  Release it ("Yes"), which drops us back on the
+    # login page, then log in again on the same Session to actually get in.
+    if is_multi_login_page(resp.text):
+        logging.info('Netgear reports an existing admin session; releasing it ("Yes") and re-logging in')
+        if _confirm_multi_login(session, base, resp.text, verify_ssl) is None:
+            return None
+        resp = _attempt_login(session, base, config, verify_ssl)
+        if resp is None:
+            return None
+
+    # The modem returns 200 even on a bad login and simply re-serves the login form,
+    # so detect failure by content.  Only return the session once we are certain we
+    # are NOT looking at the login form or the interstitial -- returning a
+    # false-positive session here is what made the scraper loop forever on redirect
+    # stubs after an outage.
+    if is_multi_login_page(resp.text):
+        logging.error('Netgear still shows the "logged in from another device" page after releasing it '
+                      'and retrying; giving up this attempt (will retry next interval).')
+        return None
+    if 'loginUsername' in resp.text or 'GenieLogin' in resp.text:
+        logging.error('Netgear login failed (received the login form again). Check username/password, '
+                      'or another admin session (a browser logged into the modem) may be active.')
+        return None
+
+    return session
+
+
+def _attempt_login(session, base, config, verify_ssl):
+    """ One login round on an existing Session: GET the login page for a fresh
+        webToken, POST the credentials, and return the POST response (or None on a
+        transport/HTTP error).  Any cookies the modem sets stay in `session`.
+    """
+    login_url = '%s/%s' % (base, LOGIN_PAGE)
+    action_url = '%s/%s' % (base, LOGIN_ACTION)
+
     logging.info('Obtaining login session from Netgear modem at %s', login_url)
 
-    # 1. GET the login page: this sets the session cookies and embeds the webToken.
+    # 1. GET the login page: this sets/refreshes the session cookies and embeds a
+    #    fresh webToken (single-use per page load).
     try:
         resp = session.get(login_url, verify=verify_ssl, timeout=REQUEST_TIMEOUT)
     except Exception as exception:  # pylint: disable=broad-except
@@ -125,34 +171,7 @@ def login(config):
         logging.error('Netgear login POST to %s returned status %s', action_url, resp.status_code)
         return None
 
-    # The CM1000 allows only one admin session.  If another is already active (e.g. a
-    # prior scraper session the modem still thinks is alive after an outage, or a
-    # browser logged into the modem), the login POST returns a "you are currently
-    # logged in from another device" interstitial instead of the status page.  Click
-    # "Yes" to take over the session -- this is the fix for both the interstitial and
-    # the failure to resume after an internet outage, where the modem was still
-    # holding the stale pre-outage session.
-    if is_multi_login_page(resp.text):
-        logging.info('Netgear reports an existing admin session; taking it over ("Yes")')
-        resp = _confirm_multi_login(session, base, resp.text, verify_ssl)
-        if resp is None:
-            return None
-
-    # The modem returns 200 even on a bad login and simply re-serves the login form,
-    # so detect failure by content.  Only return the session once we are certain we
-    # are NOT looking at the login form or the multi-login interstitial -- returning a
-    # false-positive session here is what made the scraper loop forever on redirect
-    # stubs after an outage.
-    if is_multi_login_page(resp.text):
-        logging.error('Netgear still shows the "logged in from another device" page after taking over; '
-                      'giving up this attempt (will retry).')
-        return None
-    if 'loginUsername' in resp.text or 'GenieLogin' in resp.text:
-        logging.error('Netgear login failed (received the login form again). Check username/password, '
-                      'or another admin session (a browser logged into the modem) may be active.')
-        return None
-
-    return session
+    return resp
 
 
 def is_multi_login_page(html):
@@ -167,18 +186,27 @@ def is_multi_login_page(html):
 
 def _confirm_multi_login(session, base, html, verify_ssl):
     """ Handle the "logged in from another device" interstitial by POSTing "Yes" to
-        /goform/MultiLogin (with the page's fresh webToken) to take over the session.
-        Returns the response, or None on error.
+        /goform/MultiLogin, which RELEASES the existing admin session.  Submits the
+        form's real hidden fields (Act / RetailSessionId / webToken) exactly as served
+        -- not guessed empties -- plus the "yes" button.  Returns the response, or None
+        on error.
+
+        NOTE: releasing the session bounces back to the login page; the caller must log
+        in again afterwards to actually establish a session.
     """
     action_url = '%s/%s' % (base, MULTI_LOGIN_ACTION)
-    token = get_web_token(html)
-    if not token:
-        logging.error('Could not find webToken on the Netgear multi-login page; cannot take over session')
-        return None
 
-    # The interstitial form submits the "yes" button (name=yes, value=yes) along with
-    # the webToken.  Act / RetailSessionId are present as empty hidden fields.
-    payload = {'yes': 'yes', 'webToken': token, 'Act': '', 'RetailSessionId': ''}
+    # Resubmit the interstitial's own hidden inputs so the modem sees its real session
+    # identifiers, then add the "Yes" button (name=yes, value=yes).
+    payload = _hidden_form_fields(html)
+    if 'webToken' not in payload:
+        token = get_web_token(html)
+        if not token:
+            logging.error('Could not find webToken on the Netgear multi-login page; cannot release session')
+            return None
+        payload['webToken'] = token
+    payload['yes'] = 'yes'
+
     try:
         resp = session.post(action_url, data=payload, headers={'Referer': '%s/%s' % (base, LOGIN_PAGE)},
                             verify=verify_ssl, timeout=REQUEST_TIMEOUT)
@@ -192,6 +220,22 @@ def _confirm_multi_login(session, base, html, verify_ssl):
         return None
 
     return resp
+
+
+def _hidden_form_fields(html):
+    """ Extract name->value for every <input> on the page (handling Netgear's mix of
+        quoted and unquoted attribute values), so the multi-login takeover resubmits
+        the modem's real hidden fields instead of guessed values.
+    """
+    fields = {}
+    for tag in re.findall(r'<input\b[^>]*>', html, re.IGNORECASE):
+        name_match = re.search(r'name=["\']?([^"\'\s>/]+)', tag, re.IGNORECASE)
+        if not name_match:
+            continue
+        value_match = (re.search(r'value=["\']([^"\']*)["\']', tag, re.IGNORECASE)
+                       or re.search(r'value=([^\s"\'>/]+)', tag, re.IGNORECASE))
+        fields[name_match.group(1)] = value_match.group(1) if value_match else ''
+    return fields
 
 
 def get_html(config, credential):
