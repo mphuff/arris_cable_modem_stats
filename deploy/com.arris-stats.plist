@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS launchd agent to keep the scraper running on the host (recommended over a
+  container so it uses your real home network to reach the modem at 192.168.100.1).
+
+  Setup:
+    1. Replace /ABSOLUTE/PATH/TO/arris_cable_modem_stats below with your clone path
+       (e.g. /Users/you/development/arris_cable_modem_stats).
+    2. Copy to ~/Library/LaunchAgents/com.arris-stats.plist
+    3. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.arris-stats.plist
+       launchctl enable  gui/$(id -u)/com.arris-stats
+    To stop:
+       launchctl bootout gui/$(id -u)/com.arris-stats
+
+  KeepAlive restarts the process if it exits; paired with exit_on_auth_error /
+  exit_on_html_error in config.ini this yields a fresh modem session on failure.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.arris-stats</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/venv/bin/python3</string>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/arris_stats.py</string>
+        <string>--config</string>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/config.ini</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/arris-stats.log</string>
+    <key>StandardErrorPath</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/arris-stats.err.log</string>
+</dict>
+</plist>

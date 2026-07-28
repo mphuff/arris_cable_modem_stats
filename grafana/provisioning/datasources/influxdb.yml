@@ -1,0 +1,16 @@
+apiVersion: 1
+
+# Auto-provisions the InfluxDB datasource when Grafana starts (mounted into the
+# grafana container at /etc/grafana/provisioning by docker-compose.yml).
+#
+# The `url` below is the ONLY thing coupling Grafana to InfluxDB.  If you later move
+# InfluxDB to another host, change it to http://<influx-host-ip>:8086 (see
+# docs/local-stack.md, "Carveout B").
+datasources:
+  - name: InfluxDB
+    uid: influxdb                 # fixed uid so provisioned dashboards can reference it
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    database: cable_modem_stats
+    isDefault: true

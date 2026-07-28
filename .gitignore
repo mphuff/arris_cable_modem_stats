@@ -3,6 +3,11 @@ Dockerfile-git_pull
 *.tar.gz
 venv
 .vscode
+
+# Local runtime output (docker-compose local stack / file destination)
+arris-stats.log
+arris-stats.err.log
+modem_stats.jsonl
 /Pipfile
 /Pipfile.lock
 
@@ -120,6 +125,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+src/config.ini
 
 # Spyder project settings
 .spyderproject

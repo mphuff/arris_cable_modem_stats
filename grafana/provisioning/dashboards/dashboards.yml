@@ -1,0 +1,15 @@
+apiVersion: 1
+
+# Auto-loads any dashboard JSON in this folder when Grafana starts
+# (mounted at /etc/grafana/provisioning/dashboards by docker-compose.yml).
+providers:
+  - name: cable-modem
+    orgId: 1
+    folder: ''
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards
+      foldersFromFilesStructure: false
