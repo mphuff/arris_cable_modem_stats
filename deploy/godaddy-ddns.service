@@ -1,0 +1,65 @@
+# systemd service to run the GoDaddy dynamic-DNS updater on Linux (e.g. Linux Mint /
+# Ubuntu). Keeps a GoDaddy DNS record pointed at this network's public (WAN) IP.
+# Starts at boot without a login, restarts on failure, and logs to the journal.
+# This is the companion to arris-stats.service in this folder.
+#
+# The script has its own internal loop (it sleeps sleep_interval between checks,
+# default 3600s / hourly), so this runs as a long-lived Type=simple service --
+# no systemd timer needed.
+#
+# Setup:
+#   1. Make sure the venv + deps exist on the box (shares the same venv as
+#      arris-stats; godaddy_ddns only needs `requests`):
+#        sudo apt install python3-venv python3-pip
+#        cd /path/to/arris_cable_modem_stats
+#        python3 -m venv venv && . venv/bin/activate
+#        pip install -r src/requirements.txt        # if the old pins fail on your Python:
+#        # pip install requests
+#   2. Put your credentials in an env file so the token stays OUT of the repo
+#      (ENV overrides config.ini, so you do NOT need to edit godaddy_ddns_config.ini):
+#        sudo install -m 600 /dev/null /etc/godaddy-ddns.env
+#        sudo tee /etc/godaddy-ddns.env >/dev/null <<'EOF'
+#        godaddy_api_token=YOUR_PERSONAL_ACCESS_TOKEN
+#        godaddy_domain=example.com
+#        godaddy_record_name=home
+#        EOF
+#      (Alternatively, skip the env file and edit src/godaddy_ddns_config.ini directly --
+#       the EnvironmentFile line below is optional, marked with a leading '-'.)
+#   3. Install the unit (replace the two placeholders first):
+#        sudo cp deploy/godaddy-ddns.service /etc/systemd/system/godaddy-ddns.service
+#        sudo sed -i \
+#          -e "s#/ABSOLUTE/PATH/TO/arris_cable_modem_stats#$PWD#g" \
+#          -e "s#REPLACE_WITH_USERNAME#$USER#g" \
+#          /etc/systemd/system/godaddy-ddns.service
+#        sudo systemctl daemon-reload
+#        sudo systemctl enable --now godaddy-ddns.service
+#
+#   Status / logs:   systemctl status godaddy-ddns   |   journalctl -u godaddy-ddns -f
+#   Restart anytime: sudo systemctl restart godaddy-ddns
+#   Stop / disable:  sudo systemctl disable --now godaddy-ddns
+
+[Unit]
+Description=GoDaddy dynamic DNS updater (home WAN IP -> GoDaddy record)
+Documentation=https://github.com/mphuff/arris_cable_modem_stats
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=REPLACE_WITH_USERNAME
+Group=REPLACE_WITH_USERNAME
+WorkingDirectory=/ABSOLUTE/PATH/TO/arris_cable_modem_stats
+# Optional: keep the GoDaddy token/domain here instead of in the tracked config file.
+# The leading '-' means the service still starts if the file is absent.
+EnvironmentFile=-/etc/godaddy-ddns.env
+ExecStart=/ABSOLUTE/PATH/TO/arris_cable_modem_stats/venv/bin/python3 /ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/godaddy_ddns.py --config /ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/godaddy_ddns_config.ini
+Restart=always
+RestartSec=30
+SyslogIdentifier=godaddy-ddns
+
+# Optional light hardening (safe with a venv under /home). Uncomment if you like:
+# NoNewPrivileges=true
+# PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

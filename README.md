@@ -209,6 +209,15 @@ Uses the same virtualenv / dependencies as `arris_stats.py` (only `requests` is 
 - Run it:
     - ```python3 godaddy_ddns.py --config godaddy_ddns_config.ini```
 
+### Run as a service (Linux / systemd)
+
+To have it run continuously like the modem monitor — starting at boot and restarting on failure — install the systemd unit at [deploy/godaddy-ddns.service](deploy/godaddy-ddns.service). The script has its own hourly loop, so it runs as a long-lived service (no timer needed). The unit can read your token/domain from a locked-down `/etc/godaddy-ddns.env` file so the Personal Access Token never lives in the repo. Setup steps (venv, env file, install, enable) are in the header comments of that file; the short version:
+
+    sudo cp deploy/godaddy-ddns.service /etc/systemd/system/godaddy-ddns.service
+    sudo sed -i -e "s#/ABSOLUTE/PATH/TO/arris_cable_modem_stats#$PWD#g" -e "s#REPLACE_WITH_USERNAME#$USER#g" /etc/systemd/system/godaddy-ddns.service
+    sudo systemctl enable --now godaddy-ddns.service
+    journalctl -u godaddy-ddns -f
+
 ### Docker
 
     docker build -t godaddy_ddns -f Dockerfile.godaddy_ddns .
