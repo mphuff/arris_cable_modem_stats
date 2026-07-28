@@ -246,6 +246,36 @@ class TestArrisStats(unittest.TestCase):
         """ A page without the event log string yields an empty list, not an error """
         self.assertEqual(netgear_cm1000.parse_event_log('<html><body>nope</body></html>'), [])
 
+    # The CM1000v2 "you are currently logged in from another device" interstitial the
+    # modem serves (with a 200) when a prior admin session is still held -- e.g. the
+    # stale pre-outage session, which is exactly what stalled recovery.  The webToken
+    # is rendered UNQUOTED, and the "Yes" button takes over the session.
+    CM1000_MULTI_LOGIN_HTML = """
+    <html><head></head><body>
+      <form method="post" action="/goform/MultiLogin" name="MultiLogin">
+        <p>You are currently logged in from another device. Do you want to log in?</p>
+        <input type="hidden" name="Act" value="" />
+        <input type="hidden" name="RetailSessionId" value="" />
+        <input type="hidden" name="webToken" value=1785152279 />
+        <button type="SUBMIT" value="yes" name="yes">Yes</button>
+        <button type="SUBMIT" value="no" name="no">No</button>
+      </form>
+    </body></html>
+    """
+
+    def test_is_multi_login_page(self):
+        """ The multi-login interstitial is detected; the real pages are not """
+        self.assertTrue(netgear_cm1000.is_multi_login_page(self.CM1000_MULTI_LOGIN_HTML))
+        # A normal status page and the login form are not multi-login interstitials.
+        self.assertFalse(netgear_cm1000.is_multi_login_page(self.CM1000_DOCSIS_STATUS_HTML))
+        self.assertFalse(netgear_cm1000.is_multi_login_page('<form action="/goform/GenieLogin">'))
+        self.assertFalse(netgear_cm1000.is_multi_login_page(''))
+        self.assertFalse(netgear_cm1000.is_multi_login_page(None))
+
+    def test_get_web_token_multi_login(self):
+        """ The unquoted webToken is scraped from the multi-login interstitial """
+        self.assertEqual(netgear_cm1000.get_web_token(self.CM1000_MULTI_LOGIN_HTML), '1785152279')
+
     def test_send_to_file(self):
         """ The file destination writes InfluxDB-style points as JSON Lines """
         stats = {

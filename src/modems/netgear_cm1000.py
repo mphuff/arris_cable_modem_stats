@@ -40,6 +40,10 @@ USES_LOGIN_TOKEN = True
 
 LOGIN_PAGE = 'GenieLogin.asp'
 LOGIN_ACTION = 'goform/GenieLogin'
+# The CM1000 allows only one admin session. When another is active, the login POST
+# returns a "logged in from another device" page whose form posts here; submitting
+# "yes" takes over the session.
+MULTI_LOGIN_ACTION = 'goform/MultiLogin'
 EVENT_LOG_PAGE = 'EventLog.asp'
 
 # The modem's HTTP server is slow and occasionally leaves the connection hanging.
@@ -121,15 +125,73 @@ def login(config):
         logging.error('Netgear login POST to %s returned status %s', action_url, resp.status_code)
         return None
 
+    # The CM1000 allows only one admin session.  If another is already active (e.g. a
+    # prior scraper session the modem still thinks is alive after an outage, or a
+    # browser logged into the modem), the login POST returns a "you are currently
+    # logged in from another device" interstitial instead of the status page.  Click
+    # "Yes" to take over the session -- this is the fix for both the interstitial and
+    # the failure to resume after an internet outage, where the modem was still
+    # holding the stale pre-outage session.
+    if is_multi_login_page(resp.text):
+        logging.info('Netgear reports an existing admin session; taking it over ("Yes")')
+        resp = _confirm_multi_login(session, base, resp.text, verify_ssl)
+        if resp is None:
+            return None
+
     # The modem returns 200 even on a bad login and simply re-serves the login form,
-    # so detect failure by content.  (A concurrent admin session elsewhere can also
-    # cause this -- the CM1000 only allows one admin session at a time.)
+    # so detect failure by content.  Only return the session once we are certain we
+    # are NOT looking at the login form or the multi-login interstitial -- returning a
+    # false-positive session here is what made the scraper loop forever on redirect
+    # stubs after an outage.
+    if is_multi_login_page(resp.text):
+        logging.error('Netgear still shows the "logged in from another device" page after taking over; '
+                      'giving up this attempt (will retry).')
+        return None
     if 'loginUsername' in resp.text or 'GenieLogin' in resp.text:
         logging.error('Netgear login failed (received the login form again). Check username/password, '
                       'or another admin session (a browser logged into the modem) may be active.')
         return None
 
     return session
+
+
+def is_multi_login_page(html):
+    """ True if the html is the CM1000 "you are currently logged in from another
+        device" interstitial, whose form posts to /goform/MultiLogin.
+    """
+    if not html:
+        return False
+    lowered = html.lower()
+    return 'logged in from another device' in lowered or 'goform/multilogin' in lowered
+
+
+def _confirm_multi_login(session, base, html, verify_ssl):
+    """ Handle the "logged in from another device" interstitial by POSTing "Yes" to
+        /goform/MultiLogin (with the page's fresh webToken) to take over the session.
+        Returns the response, or None on error.
+    """
+    action_url = '%s/%s' % (base, MULTI_LOGIN_ACTION)
+    token = get_web_token(html)
+    if not token:
+        logging.error('Could not find webToken on the Netgear multi-login page; cannot take over session')
+        return None
+
+    # The interstitial form submits the "yes" button (name=yes, value=yes) along with
+    # the webToken.  Act / RetailSessionId are present as empty hidden fields.
+    payload = {'yes': 'yes', 'webToken': token, 'Act': '', 'RetailSessionId': ''}
+    try:
+        resp = session.post(action_url, data=payload, headers={'Referer': '%s/%s' % (base, LOGIN_PAGE)},
+                            verify=verify_ssl, timeout=REQUEST_TIMEOUT)
+    except Exception as exception:  # pylint: disable=broad-except
+        logging.error(exception)
+        logging.error('Error posting Netgear multi-login takeover to %s', action_url)
+        return None
+
+    if resp.status_code != 200:
+        logging.error('Netgear multi-login POST to %s returned status %s', action_url, resp.status_code)
+        return None
+
+    return resp
 
 
 def get_html(config, credential):
