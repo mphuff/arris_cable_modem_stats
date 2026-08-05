@@ -252,3 +252,46 @@ As with `arris_stats.py`, any config.ini setting can be provided as an ENV varia
     - if True, any error will cause an exit (useful when running in a Docker container with restart = always to retry)
 - sleep_before_exit = True
     - if you want to sleep before exiting on errors, useful for Docker containers
+
+
+## Internet speed test (download / upload to Grafana)
+
+The modem stats tell you the DOCSIS signal is healthy; a speed test tells you whether you're actually *getting the speed you pay for*. `src/speedtest_stats.py` is a standalone companion (same config.ini / ENV pattern as `arris_stats.py`) that periodically runs the **official Ookla Speedtest CLI**, then writes download/upload/latency/jitter/packet-loss into the same InfluxDB database (measurement `speedtest`) so it appears on Grafana next to the modem stats.
+
+It runs **hourly with ±10 min of jitter** by default — a speed test saturates the line, so running it every minute would degrade the very connection you're measuring. It's a separate process from the modem loop so a ~30s saturating test never stalls the fast DOCSIS sampling.
+
+Full write-up — tool choice, install, data model, dashboard, deployment, troubleshooting — is in **[docs/speedtest-service.md](docs/speedtest-service.md)**. Quick version:
+
+1. Install the Ookla CLI (a binary, **not** the `speedtest-cli` pip package):
+    - Linux: `curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | sudo bash && sudo apt install speedtest`
+    - macOS: `brew install speedtest --formula`
+    - then accept once: `speedtest --accept-license --accept-gdpr`
+2. Point `src/speedtest_config.ini` at your InfluxDB (defaults target localhost:8086 / `cable_modem_stats`).
+3. Run it: `python3 src/speedtest_stats.py --config src/speedtest_config.ini --debug`
+4. Keep it running like the modem monitor via [deploy/speedtest-stats.service](deploy/speedtest-stats.service) (Linux/systemd) or [deploy/com.speedtest-stats.plist](deploy/com.speedtest-stats.plist) (macOS/launchd).
+
+Two Grafana dashboards auto-provision: **"Internet Reliability"** (`internet-reliability.json`) — the combined, ISP-shareable board that shows speed *measured vs your rated plan* (dashed reference lines) alongside modem DOCSIS health, so you can tell a line problem from ISP under-delivery — and **"Internet Speed Test"** (`speedtest.json`), the speed-only detail board. Both are tuned for a **150 / 35 Mbps** plan; edit the `150` / `35` values in the panel thresholds if your plan differs.
+
+> No Docker image is provided for this one: the Ookla CLI needs a Debian-based image (it has no Alpine package), and the test is best run on the home-LAN host anyway. Run it under systemd/launchd on the host.
+
+### Speed Test Config Settings
+
+- speedtest_stats_debug = False
+    - enables debug logs
+- destination = influxdb
+    - `influxdb` or `file` (JSON Lines, for running without InfluxDB)
+- file_path = speedtest_stats.jsonl
+- sleep_interval = 3600
+    - base seconds between tests (default hourly)
+- sleep_jitter = 600
+    - random ± seconds added each cycle so tests don't always fire on the same minute (0 disables)
+- speedtest_cmd = speedtest
+    - path to the Ookla Speedtest CLI binary
+- speedtest_server_id = None
+    - pin a server (see `speedtest --servers`) for consistent comparison; None lets Ookla auto-pick
+- speedtest_timeout = 120
+    - seconds before a hung test is abandoned
+- exit_on_error = False
+- sleep_before_exit = True
+- influx_host / influx_port / influx_database / influx_username / influx_password / influx_use_ssl / influx_verify_ssl
+    - same keys as the modem service; defaults to localhost:8086 / cable_modem_stats so it lands on the same datasource
