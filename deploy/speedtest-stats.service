@@ -8,10 +8,16 @@
 # timer needed, matching the other services in this repo.
 #
 # PREREQUISITE -- install the Ookla Speedtest CLI (it is a binary, NOT a pip package):
-#   Linux (Debian/Ubuntu/Mint):
+#   Linux (Debian/Ubuntu):
 #     curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | sudo bash
 #     sudo apt install speedtest
 #     speedtest --accept-license --accept-gdpr        # accept once, interactively
+#   Linux Mint: the packagecloud repo is keyed to a Mint codename Ookla doesn't publish,
+#     so `apt install speedtest` says "Unable to locate package". Repoint it at the Ubuntu
+#     base (Mint 22.x -> noble, 21.x -> jammy), or just use the direct binary -- both are in
+#     docs/speedtest-service.md ("Install"). Direct binary (any Linux):
+#       curl -Lo /tmp/speedtest.tgz https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz
+#       tar -xzf /tmp/speedtest.tgz -C /tmp speedtest && sudo install /tmp/speedtest /usr/local/bin/speedtest
 #   (Do NOT confuse this with the older `speedtest-cli` apt/pip package -- this unit
 #    expects the official Ookla `speedtest` binary. Verify with: speedtest --version)
 #

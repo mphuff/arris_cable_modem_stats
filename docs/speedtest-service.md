@@ -32,12 +32,38 @@ We use the **official Ookla Speedtest CLI** (`speedtest`), not the older Python
 
 ### Install
 
-**Linux (Debian / Ubuntu / Mint):**
+**Linux (Debian / Ubuntu):**
 ```bash
 curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | sudo bash
 sudo apt install speedtest
 speedtest --accept-license --accept-gdpr     # accept once
 ```
+
+**Linux Mint (and other Ubuntu derivatives):** the packagecloud script keys off the
+distro **codename**, and Ookla only publishes for Ubuntu codenames. On Mint it writes a
+repo for e.g. `xia` (Mint 22.1) / `wilma` (Mint 22) / `virginia` (Mint 21.3), which
+Ookla does not have — so `apt install speedtest` fails with *"Unable to locate package
+speedtest"* even though the repo installed fine. Repoint the list at the matching Ubuntu
+base, then reinstall:
+```bash
+# Mint 22.x -> Ubuntu 24.04 "noble";  Mint 21.x -> "jammy"  (check: cat /etc/os-release | grep UBUNTU_CODENAME)
+sudo sed -i -e 's#/linuxmint/#/ubuntu/#g' -e 's/ xia / noble /g; s/ wilma / noble /g; s/ virginia / jammy /g' \
+  /etc/apt/sources.list.d/ookla_speedtest-cli.list
+sudo apt-get update
+sudo apt install speedtest
+speedtest --accept-license --accept-gdpr
+```
+
+**Any Linux, no repo (most robust fallback):** download Ookla's static binary directly.
+```bash
+# x86_64 (use ...-linux-aarch64.tgz on ARM / a Raspberry Pi)
+curl -Lo /tmp/speedtest.tgz https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz
+tar -xzf /tmp/speedtest.tgz -C /tmp speedtest
+sudo install /tmp/speedtest /usr/local/bin/speedtest
+speedtest --accept-license --accept-gdpr
+```
+`/usr/local/bin` is on PATH, so `speedtest_cmd = speedtest` still works; otherwise point
+`speedtest_cmd` at the binary's full path.
 
 **macOS:**
 ```bash
