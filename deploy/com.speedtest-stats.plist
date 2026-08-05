@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS launchd agent to run the internet speed-test recorder on the host. Runs the
+  Ookla Speedtest CLI on a loop (hourly + jitter) and writes to InfluxDB. Companion to
+  com.arris-stats.plist.
+
+  PREREQUISITE -- install the Ookla Speedtest CLI (a binary, NOT a pip package):
+    brew install speedtest --formula          # Ookla's tap; NOT the `speedtest-cli` pip pkg
+    speedtest --accept-license --accept-gdpr  # accept once, interactively
+  Verify with: speedtest --version
+
+  Setup:
+    1. Replace /ABSOLUTE/PATH/TO/arris_cable_modem_stats below with your clone path
+       (e.g. /Users/you/development/arris_cable_modem_stats).
+    2. Copy to ~/Library/LaunchAgents/com.speedtest-stats.plist
+    3. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.speedtest-stats.plist
+       launchctl enable  gui/$(id -u)/com.speedtest-stats
+    To stop:
+       launchctl bootout gui/$(id -u)/com.speedtest-stats
+
+  The script sleeps sleep_interval +/- sleep_jitter itself, so KeepAlive just restarts
+  it if it ever exits; no StartInterval is needed.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.speedtest-stats</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/venv/bin/python3</string>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/speedtest_stats.py</string>
+        <string>--config</string>
+        <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/speedtest_config.ini</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/speedtest-stats.log</string>
+    <key>StandardErrorPath</key>
+    <string>/ABSOLUTE/PATH/TO/arris_cable_modem_stats/speedtest-stats.err.log</string>
+</dict>
+</plist>

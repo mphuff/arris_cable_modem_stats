@@ -8,6 +8,9 @@ venv
 arris-stats.log
 arris-stats.err.log
 modem_stats.jsonl
+speedtest-stats.log
+speedtest-stats.err.log
+speedtest_stats.jsonl
 /Pipfile
 /Pipfile.lock
 

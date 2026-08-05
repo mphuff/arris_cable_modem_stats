@@ -1,0 +1,65 @@
+# systemd service to run the internet speed-test recorder on Linux (e.g. Linux Mint /
+# Ubuntu). Periodically runs the Ookla Speedtest CLI and writes download/upload/latency
+# to InfluxDB (same DB as the modem stats). Starts at boot without a login, restarts on
+# failure, and logs to the journal. Companion to arris-stats.service / godaddy-ddns.service.
+#
+# The script has its own internal loop (it sleeps sleep_interval +/- sleep_jitter between
+# tests, default ~hourly), so this runs as a long-lived Type=simple service -- no systemd
+# timer needed, matching the other services in this repo.
+#
+# PREREQUISITE -- install the Ookla Speedtest CLI (it is a binary, NOT a pip package):
+#   Linux (Debian/Ubuntu/Mint):
+#     curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | sudo bash
+#     sudo apt install speedtest
+#     speedtest --accept-license --accept-gdpr        # accept once, interactively
+#   (Do NOT confuse this with the older `speedtest-cli` apt/pip package -- this unit
+#    expects the official Ookla `speedtest` binary. Verify with: speedtest --version)
+#
+# Setup:
+#   1. Reuse the same venv + deps as arris-stats (only needs the `influxdb` client for the
+#      influxdb destination; the `file` destination needs nothing extra):
+#        cd /path/to/arris_cable_modem_stats
+#        python3 -m venv venv && . venv/bin/activate
+#        pip install -r src/requirements.txt        # or: pip install influxdb
+#   2. Point it at your InfluxDB in src/speedtest_config.ini (or via ENV / an env file).
+#      Defaults already target localhost:8086 / database cable_modem_stats. To pin a
+#      server for consistent results, set speedtest_server_id (find one via
+#      `speedtest --servers`).
+#   3. Install the unit (replace the two placeholders first):
+#        sudo cp deploy/speedtest-stats.service /etc/systemd/system/speedtest-stats.service
+#        sudo sed -i \
+#          -e "s#/ABSOLUTE/PATH/TO/arris_cable_modem_stats#$PWD#g" \
+#          -e "s#REPLACE_WITH_USERNAME#$USER#g" \
+#          /etc/systemd/system/speedtest-stats.service
+#        sudo systemctl daemon-reload
+#        sudo systemctl enable --now speedtest-stats.service
+#
+#   Status / logs:   systemctl status speedtest-stats   |   journalctl -u speedtest-stats -f
+#   Restart anytime: sudo systemctl restart speedtest-stats
+#   Stop / disable:  sudo systemctl disable --now speedtest-stats
+
+[Unit]
+Description=Internet speed-test recorder (Ookla Speedtest CLI -> InfluxDB)
+Documentation=https://github.com/mphuff/arris_cable_modem_stats
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=REPLACE_WITH_USERNAME
+Group=REPLACE_WITH_USERNAME
+WorkingDirectory=/ABSOLUTE/PATH/TO/arris_cable_modem_stats
+# Optional: keep InfluxDB credentials here instead of in the tracked config file.
+# The leading '-' means the service still starts if the file is absent.
+EnvironmentFile=-/etc/speedtest-stats.env
+ExecStart=/ABSOLUTE/PATH/TO/arris_cable_modem_stats/venv/bin/python3 /ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/speedtest_stats.py --config /ABSOLUTE/PATH/TO/arris_cable_modem_stats/src/speedtest_config.ini
+Restart=always
+RestartSec=30
+SyslogIdentifier=speedtest-stats
+
+# Optional light hardening (safe with a venv under /home). Uncomment if you like:
+# NoNewPrivileges=true
+# PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

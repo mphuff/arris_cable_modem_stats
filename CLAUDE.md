@@ -37,6 +37,26 @@ Supported modems (selected via the `modem_model` setting):
   supported modem since they share the InfluxDB schema.
 - `influxdb/` — Telegraf config for the separate internet-uptime dashboard.
 
+### Companion standalone services
+
+Two other services live beside the modem scraper. They are **independent** of the
+modem/`src/modems/` machinery but deliberately mirror its shape: each has its own
+`get_config()`/`default_config`, its own tracked `*_config.ini` (no secrets — real
+values via ENV / an EnvironmentFile), its own long-lived sleep loop, its own
+`tests/test_*.py`, and its own `deploy/` unit (systemd + launchd). Add new ones the
+same way, and don't couple them to the modem code.
+
+- `src/godaddy_ddns.py` + `src/godaddy_ddns_config.ini` — keeps a GoDaddy DNS record
+  pointed at the home WAN IP.
+- `src/speedtest_stats.py` + `src/speedtest_config.ini` — periodically runs the Ookla
+  Speedtest CLI (subprocess → JSON) and writes a `speedtest` measurement to the same
+  InfluxDB DB (`cable_modem_stats`) as the modem stats, so it shares the datasource and
+  Grafana. Hourly with `sleep_jitter`. Its config-consistency test lives in
+  `tests/test_speedtest_stats.py` (checks `speedtest_config.ini` keys == `default_config`
+  keys); it is NOT part of the modem's `config.ini.example`/`Dockerfile` invariant.
+  Full spec: `docs/speedtest-service.md`. See also `docs/upstream-sync-notes.md` for the
+  deferred fork-sync plan.
+
 ## Modem module interface
 
 Every module in `src/modems/` exposes the same small API, which the driver relies
