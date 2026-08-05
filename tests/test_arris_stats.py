@@ -276,6 +276,19 @@ class TestArrisStats(unittest.TestCase):
         """ The unquoted webToken is scraped from the multi-login interstitial """
         self.assertEqual(netgear_cm1000.get_web_token(self.CM1000_MULTI_LOGIN_HTML), '1785152279')
 
+    def test_hidden_form_fields_multi_login(self):
+        """ The takeover payload is built from the interstitial's real hidden inputs
+            (Act / RetailSessionId / webToken), not guessed empties, so the modem sees
+            its own session identifiers.  webToken is unquoted and must still be caught.
+        """
+        fields = netgear_cm1000._hidden_form_fields(self.CM1000_MULTI_LOGIN_HTML)
+        self.assertEqual(fields.get('webToken'), '1785152279')
+        self.assertIn('Act', fields)
+        self.assertIn('RetailSessionId', fields)
+        # The <button> "yes"/"no" controls are not <input>s, so they are not harvested
+        # here -- login() adds yes=yes explicitly.
+        self.assertNotIn('no', fields)
+
     def test_send_to_file(self):
         """ The file destination writes InfluxDB-style points as JSON Lines """
         stats = {
