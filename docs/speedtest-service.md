@@ -128,15 +128,28 @@ The point's timestamp is the test's own `timestamp` when present, else the write
 
 ## Grafana
 
-`grafana/provisioning/dashboards/speedtest.json` auto-provisions a **"Internet Speed
-Test"** dashboard (same folder/datasource as the CM1000 one):
+Two dashboards auto-provision (same folder/datasource as the CM1000 one):
 
-- Stat tiles: latest download / upload / ping / jitter.
-- **Download vs Upload (Mbps)** over time — the headline; compare against your plan's
-  advertised speeds (the panel thresholds are placeholders — set them to your plan).
-- **Ping & Jitter (ms)** — catches bufferbloat/congestion even when throughput looks OK.
-- **Packet Loss (%)**.
-- **Recent Speed Tests** table (newest first, with the Ookla server used).
+**`internet-reliability.json` → "Internet Reliability"** — the combined, ISP-shareable
+board. Speed *measured vs rated* (dashed reference lines at the plan's rated down/up)
+sits next to the modem's DOCSIS health, so a slow period can be attributed to the line
+vs the ISP at a glance:
+
+- Header note stating the plan + how to read it, then stat tiles (download vs rated,
+  upload vs rated, **% of rated download**, ping).
+- **Download vs rated** and **Upload vs rated** — each with a dashed line at the rated
+  speed; the series goes red below it.
+- Modem **downstream power**, **SNR/MER**, and **new uncorrectable codewords** — the
+  evidence that the local line is (or isn't) clean.
+- **Recent Speed Tests** + **Modem Event Log** tables — the exportable record for an ISP
+  ticket.
+
+The rated-speed thresholds/lines are set for a **150 / 35 Mbps** plan; edit the `150` /
+`35` values in the panel `thresholds` (and the header text) if your plan differs.
+
+**`speedtest.json` → "Internet Speed Test"** — the speed-only detail board (download vs
+upload, ping/jitter, packet loss, recent-tests table). Its stat-tile thresholds are also
+tuned to 150 / 35.
 
 ## Deploy
 

@@ -270,7 +270,7 @@ Full write-up — tool choice, install, data model, dashboard, deployment, troub
 3. Run it: `python3 src/speedtest_stats.py --config src/speedtest_config.ini --debug`
 4. Keep it running like the modem monitor via [deploy/speedtest-stats.service](deploy/speedtest-stats.service) (Linux/systemd) or [deploy/com.speedtest-stats.plist](deploy/com.speedtest-stats.plist) (macOS/launchd).
 
-The **"Internet Speed Test"** Grafana dashboard auto-provisions from `grafana/provisioning/dashboards/speedtest.json` (download vs upload, ping/jitter, packet loss, recent-tests table).
+Two Grafana dashboards auto-provision: **"Internet Reliability"** (`internet-reliability.json`) — the combined, ISP-shareable board that shows speed *measured vs your rated plan* (dashed reference lines) alongside modem DOCSIS health, so you can tell a line problem from ISP under-delivery — and **"Internet Speed Test"** (`speedtest.json`), the speed-only detail board. Both are tuned for a **150 / 35 Mbps** plan; edit the `150` / `35` values in the panel thresholds if your plan differs.
 
 > No Docker image is provided for this one: the Ookla CLI needs a Debian-based image (it has no Alpine package), and the test is best run on the home-LAN host anyway. Run it under systemd/launchd on the host.
 
